@@ -2,7 +2,7 @@
 
 One Python 3 script can tag any number of Radarr and Sonarr instances. Tags are attached to library entries, which lets you use them in Arr filters. Radarr tagging is per movie. Sonarr tagging is per series, so a single holiday episode does not create a tag on its series.
 
-TMDB supplies genres, production-style keywords, U.S. ratings, theatrical release dates, and movie collections. Movies are matched by their TMDB ID. Sonarr series are matched by their TVDB ID through TMDB. If a series cannot be matched uniquely or a metadata request fails, the script reports the title and leaves its existing tags in place.
+TMDB supplies genres, production-style keywords, U.S. ratings, and theatrical release dates. Movies are matched by their TMDB ID. Sonarr series are matched by their TVDB ID through TMDB. If a series cannot be matched uniquely or a metadata request fails, the script reports the title and leaves its existing tags in place.
 
 | Category | Example tags |
 | --- | --- |
@@ -11,11 +11,10 @@ TMDB supplies genres, production-style keywords, U.S. ratings, theatrical releas
 | Production style | `classify-style-anime`, `classify-style-stop-motion`, `classify-style-live-action`, `classify-style-concert-film`, `classify-style-stand-up`, `classify-style-silent-film` |
 | U.S. movie certification | `classify-mpaa-pg-13`, `classify-mpaa-unrated`, `classify-mpaa-unknown` |
 | U.S. TV parental rating | `classify-tv-14`, `classify-tv-rating-unknown` |
-| Movie collection | `classify-collection-harry-potter` |
 
-Production styles require matching TMDB keywords. Movie collections use TMDB's collection name, and broader franchises can be added with per-title overrides. U.S. ratings are independent of the theatrical market setting. When multiple movie certifications exist, the classifier prefers a rated U.S. cut, then a theatrical release, then the earliest dated entry.
+Production styles require matching TMDB keywords. U.S. ratings are independent of the theatrical market setting. When multiple movie certifications exist, the classifier prefers a rated U.S. cut, then a theatrical release, then the earliest dated entry.
 
-After an upgrade, a full scan replaces outdated classifier tags, including former theme, decade, language, and format tags. Existing `keyword_tags` settings are ignored.
+After an upgrade, a full scan replaces outdated classifier tags, including former collection, theme, decade, language, and format tags. Existing `keyword_tags` settings are ignored.
 
 ## Holiday movies
 

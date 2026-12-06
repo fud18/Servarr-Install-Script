@@ -150,10 +150,6 @@ def metadata_tags(tmdb, config, app, item):
         releases = media["release_dates"]["results"]
         tags = release_tags(releases, config["release_country"], date.today())
         tags.add(movie_certification(releases))
-        collection = slug((media.get("belongs_to_collection") or {}).get("name") or "")
-        collection = collection.removesuffix("-collection")
-        if collection:
-            tags.add(f"collection-{collection}")
         tags.update(f"holiday-{holiday}" for holiday, ids in HOLIDAY_MOVIES.items()
                     if source_id in ids)
         override_key = f"movie:{source_id}"
