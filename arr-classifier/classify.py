@@ -32,6 +32,8 @@ TAG_ALIASES = {
     "physical": "physical-media",
 }
 MERGED_TAGS = frozenset(TAG_ALIASES.values()) | {"genre-standup"}
+CHRISTMAS_TAG = "holiday-christmas"
+CHRISTMAS_LABELS = {CHRISTMAS_TAG, "christmas", "classify-christmas", "classify-holiday-christmas"}
 # Reviewed TMDB movie IDs whose plots revolve around the holiday.
 HOLIDAY_MOVIES = {
     "christmas": {
@@ -254,7 +256,7 @@ def metadata_tags(tmdb, config, app, item, inherited=()):
         tags.add("genre-standup")
     if app == "radarr" and "theatrical-release-yes" in inherited:
         tags.discard("theatrical-release-no")
-    tags.update(set(inherited) - {"theatrical-release-no"})
+    tags.update(set(inherited) - {"theatrical-release-no", CHRISTMAS_TAG})
     override = config.get("overrides", {}).get(override_key, {})
     tags.update(tag for tag in override.get("add", []) if not tag.startswith(COLLECTION_PREFIX))
     tags.difference_update(override.get("remove", []))
@@ -285,7 +287,7 @@ def merge_duplicate_tags(arr, endpoint, dry_run):
     details = arr.call("tag/detail")
     tag_ids = {tag["label"]: tag["id"] for tag in details}
     aliases = {tag["id"]: canonical_label(tag["label"]) for tag in details
-               if is_merge_alias(tag["label"])}
+               if is_merge_alias(tag["label"]) and tag["label"] not in CHRISTMAS_LABELS}
     if not aliases:
         return 0
     for label in sorted(set(aliases.values()) - tag_ids.keys()):
@@ -365,14 +367,18 @@ def prepare_tags(arr, required, dry_run, migrate):
     return tag_ids
 
 
-def sync_tags(arr, endpoint, item_id, desired, tag_ids, dry_run, legacy_holiday_tags=()):
+def sync_tags(arr, endpoint, item_id, desired, tag_ids, dry_run, legacy_holiday_tags=(),
+              christmas_only=False):
     item = arr.call(f"{endpoint}/{item_id}")
     attached = set(item.get("tags", []))
     current = {
         label for label, tag_id in tag_ids.items()
         if tag_id in attached and (managed_label(label) or label.startswith(LEGACY_PREFIX)
-                                   or label in legacy_holiday_tags or label in desired)
+                                   or label in legacy_holiday_tags or label in desired
+                                   or (endpoint == "movie" and label in CHRISTMAS_LABELS))
     }
+    if christmas_only:
+        current &= CHRISTMAS_LABELS
     add = sorted(desired - current)
     remove = sorted(current - desired)
     if not add and not remove:
@@ -505,13 +511,14 @@ def run(config_path, args, event):
     if not chosen:
         raise ValueError("No Arr instances configured")
     requested = set(args.tmdb_id or [])
-    full_scan = not event and not requested
+    christmas_only = args.christmas_only
+    full_scan = not event and not requested and not christmas_only
 
     errors = 0
     lock_path = config_path.with_suffix(config_path.suffix + ".lock")
     for name, settings in chosen.items():
-        if requested and settings["app"] != "radarr":
-            print(f"{name}: skipped because --tmdb-id targets Radarr movies", flush=True)
+        if (requested or christmas_only) and settings["app"] != "radarr":
+            print(f"{name}: skipped because this scan targets Radarr movies", flush=True)
             continue
         try:
             endpoint = APPS[settings["app"]][0]
@@ -531,6 +538,18 @@ def run(config_path, args, event):
                               file=sys.stderr, flush=True)
                         errors += 1
                     items.extend(matches)
+                items = newest_first(arr, settings["app"], items)
+            elif christmas_only:
+                christmas_ids = {tag["id"] for tag in arr.call("tag")
+                                 if tag["label"] in CHRISTMAS_LABELS}
+                items = [item for item in arr.call(endpoint) if (
+                    christmas_ids.intersection(item.get("tags", []))
+                    or item.get("tmdbId") in HOLIDAY_MOVIES["christmas"]
+                    or CHRISTMAS_TITLE_WORDS.search(item.get("title") or "")
+                    or slug(item.get("title") or "") in CHRISTMAS_TITLES
+                    or CHRISTMAS_TAG in config.get("overrides", {}).get(
+                        f"movie:{item.get('tmdbId')}", {}).get("add", [])
+                )]
                 items = newest_first(arr, settings["app"], items)
             else:
                 print(f"{name}: removing retired collection tags before classification", flush=True)
@@ -565,6 +584,8 @@ def run(config_path, args, event):
                 inherited = {inherited_labels[tag_id] for tag_id in item.get("tags", [])
                              if tag_id in inherited_labels}
                 desired = metadata_tags(tmdb, config, settings["app"], item, inherited)
+                if christmas_only:
+                    desired &= {CHRISTMAS_TAG}
                 title = item.get("title") or ""
                 if (not event and endpoint == "movie"
                         and not any(tag.startswith("holiday-") for tag in desired)
@@ -574,8 +595,9 @@ def run(config_path, args, event):
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     tag_ids = prepare_tags(arr, desired, args.dry_run, migrate=full_scan)
                     changed += sync_tags(arr, endpoint, item["id"], desired, tag_ids, args.dry_run,
-                                         settings.get("legacy_holiday_tags", []))
-                    if requested:
+                                         settings.get("legacy_holiday_tags", []),
+                                         christmas_only=christmas_only)
+                    if requested or christmas_only:
                         holiday_tags = desired
                         if not args.dry_run:
                             attached = set(arr.call(f"{endpoint}/{item['id']}").get("tags", []))
@@ -615,13 +637,16 @@ def main():
     parser.add_argument("--instance", help="Limit to this configured instance")
     parser.add_argument("--all", action="store_true", help="Scan the full library, ignoring hook variables")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without updating Arr")
-    parser.add_argument("--tmdb-id", action="append", type=int,
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--christmas-only", action="store_true",
+                           help="Recheck Christmas tags in Radarr without changing other tags")
+    selection.add_argument("--tmdb-id", action="append", type=int,
                         help="Scan only this Radarr movie by TMDB ID. Repeat for multiple IDs.")
     args = parser.parse_args()
     if args.tmdb_id and any(movie_id < 1 for movie_id in args.tmdb_id):
         parser.error("--tmdb-id requires positive movie IDs")
     try:
-        event = None if args.all or args.tmdb_id else event_context()
+        event = None if args.all or args.tmdb_id or args.christmas_only else event_context()
         if event and event[1].lower() == "test":
             print("Arr custom script is executable")
             return 0
