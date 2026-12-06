@@ -505,10 +505,15 @@ def run(config_path, args, event):
             raise ValueError("An event needs one matching instance. Set --instance in its hook.")
     if not chosen:
         raise ValueError("No Arr instances configured")
+    requested = set(args.tmdb_id or [])
+    full_scan = not event and not requested
 
     errors = 0
     lock_path = config_path.with_suffix(config_path.suffix + ".lock")
     for name, settings in chosen.items():
+        if requested and settings["app"] != "radarr":
+            print(f"{name}: skipped because --tmdb-id targets Radarr movies", flush=True)
+            continue
         try:
             endpoint = APPS[settings["app"]][0]
             arr = API(settings["url"].rstrip("/") + "/api/v3", {
@@ -517,6 +522,17 @@ def run(config_path, args, event):
             })
             if event:
                 items = [arr.call(f"{endpoint}/{int(event[2])}")]
+            elif requested:
+                items = []
+                for tmdb_id in sorted(requested):
+                    matches = [item for item in arr.call(endpoint, tmdbId=tmdb_id)
+                               if item.get("tmdbId") == tmdb_id]
+                    if not matches:
+                        print(f"{name}: TMDB {tmdb_id} is absent from this Radarr library",
+                              file=sys.stderr, flush=True)
+                        errors += 1
+                    items.extend(matches)
+                items = newest_first(arr, settings["app"], items)
             else:
                 print(f"{name}: removing retired collection tags before classification", flush=True)
                 with lock_path.open("a") as lock:
@@ -564,7 +580,7 @@ def run(config_path, args, event):
         try:
             with lock_path.open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                tag_ids, missing = prepare_tags(arr, planned, args.dry_run, migrate=not event)
+                tag_ids, missing = prepare_tags(arr, planned, args.dry_run, migrate=full_scan)
                 if not event:
                     action = "would create" if args.dry_run else "created"
                     print(f"{name}: {action} {missing} tag labels before assignment", flush=True)
@@ -576,11 +592,24 @@ def run(config_path, args, event):
                     try:
                         changed += sync_tags(arr, endpoint, item["id"], desired, tag_ids, args.dry_run,
                                              settings.get("legacy_holiday_tags", []))
+                        if requested:
+                            holiday_tags = desired
+                            if not args.dry_run:
+                                attached = set(arr.call(f"{endpoint}/{item['id']}").get("tags", []))
+                                holiday_tags = {label for label, tag_id in tag_ids.items()
+                                                if tag_id in attached}
+                                if ("holiday-christmas" in holiday_tags) != ("holiday-christmas" in desired):
+                                    raise ValueError("Radarr did not retain the expected Christmas tag")
+                            action = "would have" if args.dry_run else "has"
+                            status = ", ".join(sorted(tag for tag in holiday_tags
+                                                      if tag.startswith("holiday-"))) or "no holiday tag"
+                            print(f"{item.get('title', item['id'])} (TMDB {item['tmdbId']}) "
+                                  f"{action} {status}", flush=True)
                     except (ValueError, OSError, KeyError, TypeError) as error:
                         print(f"{name} {item.get('title', item['id'])}: {error}",
                               file=sys.stderr, flush=True)
                         failed += 1
-                if not event and not args.dry_run:
+                if full_scan and not args.dry_run:
                     removed, cleanup_failed = prune_unused_tags(arr, endpoint)
                     print(f"{name}: {removed} unused classifier tags deleted, "
                           f"{cleanup_failed} cleanup failures", flush=True)
@@ -600,9 +629,13 @@ def main():
     parser.add_argument("--instance", help="Limit to this configured instance")
     parser.add_argument("--all", action="store_true", help="Scan the full library, ignoring hook variables")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without updating Arr")
+    parser.add_argument("--tmdb-id", action="append", type=int,
+                        help="Scan only this Radarr movie by TMDB ID. Repeat for multiple IDs.")
     args = parser.parse_args()
+    if args.tmdb_id and any(movie_id < 1 for movie_id in args.tmdb_id):
+        parser.error("--tmdb-id requires positive movie IDs")
     try:
-        event = None if args.all else event_context()
+        event = None if args.all or args.tmdb_id else event_context()
         if event and event[1].lower() == "test":
             print("Arr custom script is executable")
             return 0
