@@ -197,9 +197,18 @@ def metadata_tags(tmdb, config, app, item):
     return {PREFIX + tag for tag in tags}
 
 
-def sync_tags(arr, endpoint, item_id, desired, dry_run, legacy_holiday_tags=()):
-    item = arr.call(f"{endpoint}/{item_id}")
+def prepare_tags(arr, planned, dry_run):
     tag_ids = {tag["label"]: tag["id"] for tag in arr.call("tag")}
+    required = {label for _, desired in planned for label in desired}
+    missing = sorted(required - tag_ids.keys())
+    if not dry_run:
+        for label in missing:
+            tag_ids[label] = arr.call("tag", "POST", {"label": label})["id"]
+    return tag_ids, len(missing)
+
+
+def sync_tags(arr, endpoint, item_id, desired, tag_ids, dry_run, legacy_holiday_tags=()):
+    item = arr.call(f"{endpoint}/{item_id}")
     attached = set(item.get("tags", []))
     current = {
         label for label, tag_id in tag_ids.items()
@@ -210,9 +219,6 @@ def sync_tags(arr, endpoint, item_id, desired, dry_run, legacy_holiday_tags=()):
     if not add and not remove:
         return False
     if not dry_run:
-        for label in add:
-            if label not in tag_ids:
-                tag_ids[label] = arr.call("tag", "POST", {"label": label})["id"]
         id_field = "movieIds" if endpoint == "movie" else "seriesIds"
         for mode, labels in (("add", add), ("remove", remove)):
             if labels:
@@ -355,17 +361,15 @@ def run(config_path, args, event):
             errors += 1
             continue
 
+        planned = []
         changed = failed = 0
         for index, item in enumerate(items, 1):
             if not event:
                 print(f"{name} [{index}/{len(items)}] Checking {item.get('title', item['id'])}",
                       flush=True)
             try:
-                with lock_path.open("a") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
-                    desired = metadata_tags(tmdb, config, settings["app"], item)
-                    changed += sync_tags(arr, endpoint, item["id"], desired, args.dry_run,
-                                         settings.get("legacy_holiday_tags", []))
+                desired = metadata_tags(tmdb, config, settings["app"], item)
+                planned.append((item, desired))
                 title = item.get("title") or ""
                 if (not event and endpoint == "movie"
                         and not any(tag.startswith(PREFIX + "holiday-") for tag in desired)
@@ -375,21 +379,36 @@ def run(config_path, args, event):
                 print(f"{name} {item.get('title', item.get('id'))}: {error}",
                       file=sys.stderr, flush=True)
                 failed += 1
-        action = "would change" if args.dry_run else "changed"
-        print(f"{name}: {len(items)} checked, {changed} {action}, {failed} failed", flush=True)
-        errors += failed
-        if event or args.dry_run:
-            continue
         try:
             with lock_path.open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                removed, cleanup_failed = prune_unused_tags(arr, endpoint)
-            print(f"{name}: {removed} unused classifier tags deleted, "
-                  f"{cleanup_failed} cleanup failures", flush=True)
-            errors += cleanup_failed
+                tag_ids, missing = prepare_tags(arr, planned, args.dry_run)
+                if not event:
+                    action = "would create" if args.dry_run else "created"
+                    print(f"{name}: {action} {missing} tag labels before assignment", flush=True)
+                for index, (item, desired) in enumerate(planned, 1):
+                    if not event:
+                        action = "Previewing" if args.dry_run else "Tagging"
+                        print(f"{name} [{index}/{len(planned)}] {action} {item.get('title', item['id'])}",
+                              flush=True)
+                    try:
+                        changed += sync_tags(arr, endpoint, item["id"], desired, tag_ids, args.dry_run,
+                                             settings.get("legacy_holiday_tags", []))
+                    except (ValueError, OSError, KeyError, TypeError) as error:
+                        print(f"{name} {item.get('title', item['id'])}: {error}",
+                              file=sys.stderr, flush=True)
+                        failed += 1
+                if not event and not args.dry_run:
+                    removed, cleanup_failed = prune_unused_tags(arr, endpoint)
+                    print(f"{name}: {removed} unused classifier tags deleted, "
+                          f"{cleanup_failed} cleanup failures", flush=True)
+                    errors += cleanup_failed
         except (ValueError, OSError, KeyError, TypeError) as error:
-            print(f"{name}: unused tag cleanup failed: {error}", file=sys.stderr, flush=True)
+            print(f"{name}: tag operation failed: {error}", file=sys.stderr, flush=True)
             errors += 1
+        action = "would change" if args.dry_run else "changed"
+        print(f"{name}: {len(items)} checked, {changed} {action}, {failed} failed", flush=True)
+        errors += failed
     return int(errors > 0)
 
 

@@ -47,7 +47,7 @@ python3 /path/to/classify.py --all --dry-run
 python3 /path/to/classify.py --all
 ```
 
-A manual scan checks each library newest file import first and prints progress for every title. Sonarr uses the latest episode file import for each series. Titles without a file import date follow, newest library addition first. Add `--instance movies` to scan just the configured instance called `movies`. Use `--config /path/to/config.json` if you store the config elsewhere. A scan continues through individual metadata failures and exits nonzero if any failed.
+For each library, a manual scan reads the title metadata, creates all missing labels required by that library, and then assigns tags newest file import first. It prints progress during metadata lookup and tag assignment. A dry run reports how many labels it would create and previews assignments. Sonarr uses the latest episode file import for each series. Titles without a file import date follow, newest library addition first. Add `--instance movies` to scan just the configured instance called `movies`. Use `--config /path/to/config.json` if you store the config elsewhere. A scan continues through individual metadata failures and exits nonzero if any failed.
 
 ## Connect automatic events
 
