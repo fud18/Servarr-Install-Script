@@ -230,7 +230,7 @@ def merge_duplicate_tags(arr, endpoint, dry_run):
     aliases = {tag["id"]: canonical_label(tag["label"]) for tag in details
                if is_merge_alias(tag["label"])}
     if not aliases:
-        return
+        return 0
     for label in sorted(set(aliases.values()) - tag_ids.keys()):
         if not dry_run:
             tag_ids[label] = arr.call("tag", "POST", {"label": label})["id"]
@@ -248,6 +248,7 @@ def merge_duplicate_tags(arr, endpoint, dry_run):
                 rule["tags"] = updated
                 arr.call(f"autotagging/{rule['id']}", "PUT", rule)
 
+    failed = 0
     for tag in details:
         if tag["id"] not in aliases:
             continue
@@ -262,6 +263,16 @@ def merge_duplicate_tags(arr, endpoint, dry_run):
                     })
         action = "Would merge" if dry_run else "Merged"
         print(f"{action} {tag['label']} into {target} ({len(title_ids)} titles)", flush=True)
+        if dry_run:
+            continue
+        try:
+            current = arr.call(f"tag/detail/{tag['id']}")
+            if current["label"] == tag["label"] and not delete_unused_tag(arr, media_key, current):
+                print(f"Kept {tag['label']} because Arr still reports a reference", flush=True)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"Could not delete merged tag {tag['label']}: {error}", file=sys.stderr, flush=True)
+            failed += 1
+    return failed
 
 
 def managed_label(label):
@@ -346,6 +357,16 @@ def remove_collection_tags(arr, endpoint, dry_run):
     return failed
 
 
+def delete_unused_tag(arr, media_key, tag):
+    if tag.get(media_key) != []:
+        return False
+    if any(ids for key, ids in tag.items() if key.lower().endswith("ids")):
+        return False
+    arr.call(f"tag/{tag['id']}", "DELETE")
+    print(f"Deleted unused tag {tag['label']}", flush=True)
+    return True
+
+
 def prune_unused_tags(arr, endpoint, prefix=None):
     media_key = "movieIds" if endpoint == "movie" else "seriesIds"
     removed = failed = 0
@@ -354,14 +375,10 @@ def prune_unused_tags(arr, endpoint, prefix=None):
         eligible = (label.startswith(prefix) if prefix is not None
                     else (managed_label(label) or label.startswith(LEGACY_PREFIX)
                           or is_merge_alias(label)))
-        if not eligible or tag.get(media_key) != []:
-            continue
-        if any(ids for key, ids in tag.items() if key.lower().endswith("ids")):
+        if not eligible:
             continue
         try:
-            arr.call(f"tag/{tag['id']}", "DELETE")
-            print(f"Deleted unused tag {label}", flush=True)
-            removed += 1
+            removed += delete_unused_tag(arr, media_key, tag)
         except (OSError, ValueError) as error:
             print(f"Could not delete unused tag {label}: {error}", file=sys.stderr, flush=True)
             failed += 1
@@ -447,7 +464,7 @@ def run(config_path, args, event):
                 with lock_path.open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     errors += remove_collection_tags(arr, endpoint, args.dry_run)
-                    merge_duplicate_tags(arr, endpoint, args.dry_run)
+                    errors += merge_duplicate_tags(arr, endpoint, args.dry_run)
                     if not args.dry_run:
                         tag_ids = {tag["label"]: tag["id"] for tag in arr.call("tag")}
                         rename_legacy_tags(arr, tag_ids, args.dry_run)
