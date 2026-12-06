@@ -24,6 +24,27 @@ HOLIDAY_MOVIES = {
         8871,    # How the Grinch Stole Christmas
         10719,   # Elf
         508965,  # Klaus
+        850,     # A Christmas Story
+        5255,    # The Polar Express
+        9021,    # The Santa Clause 2
+        9279,    # Jingle All the Way
+        9479,    # The Nightmare Before Christmas
+        10426,   # Friday After Next
+        10437,   # The Muppet Christmas Carol
+        11395,   # The Santa Clause
+        11881,   # Miracle on 34th Street (1947)
+        13377,   # How the Grinch Stole Christmas! (1966)
+        13675,   # Frosty the Snowman
+        13767,   # The Santa Clause 3: The Escape Clause
+        17979,   # A Christmas Carol (2009)
+        24251,   # I Want a Dog for Christmas, Charlie Brown
+        51052,   # Arthur Christmas
+        287903,  # Krampus
+        360920,  # The Grinch (2018)
+        527435,  # The Christmas Chronicles
+        654028,  # The Christmas Chronicles: Part Two
+        736918,  # The Noel Diary
+        1022964, # Candy Cane Lane
     },
     "halloween": {
         10439,   # Hocus Pocus
@@ -345,6 +366,11 @@ def run(config_path, args, event):
                     desired = metadata_tags(tmdb, config, settings["app"], item)
                     changed += sync_tags(arr, endpoint, item["id"], desired, args.dry_run,
                                          settings.get("legacy_holiday_tags", []))
+                title = item.get("title") or ""
+                if (not event and endpoint == "movie"
+                        and not any(tag.startswith(PREFIX + "holiday-") for tag in desired)
+                        and re.search(r"\b(?:christmas|holidays?)\b", title, re.IGNORECASE)):
+                    print(f"Holiday review: {title} (TMDB {item['tmdbId']})", flush=True)
             except (ValueError, OSError, KeyError, TypeError) as error:
                 print(f"{name} {item.get('title', item.get('id'))}: {error}",
                       file=sys.stderr, flush=True)

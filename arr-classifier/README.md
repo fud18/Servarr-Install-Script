@@ -18,7 +18,7 @@ A full scan starts by detaching old `classify-collection-*` tags in bulk and del
 
 ## Holiday movies
 
-A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. Titles outside the list and your overrides receive no holiday tag until reviewed.
+A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. Titles outside the list and your overrides receive no holiday tag until reviewed. A full scan prints a `Holiday review:` line with the TMDB ID for untagged movies whose titles contain Christmas, Holiday, or Holidays.
 
 A full rescan removes stale `classify-holiday-*` tags. To migrate older plain tags such as `christmas`, add `"legacy_holiday_tags": ["christmas"]` inside the relevant instance in `config.json`. This detaches the exact listed tags from successfully checked titles and uses `classify-holiday-*` for approved titles. Preview the migration with `--all --dry-run` before applying it.
 
