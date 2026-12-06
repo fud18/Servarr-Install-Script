@@ -16,6 +16,10 @@ Production styles require matching TMDB keywords. U.S. ratings are independent o
 
 A full scan starts by detaching old `classify-collection-*` tags in bulk and deleting any now-unused collection labels. This runs before title metadata lookups. Other outdated tags, including former theme, decade, language, and format tags, are removed as titles are classified. A full scan renames legacy `classify-*` labels in the managed categories before checking title metadata, whenever the shorter name is available. If both labels exist, the scan applies the shorter tag to qualifying titles and detaches the old one. It deletes unused managed labels after assignment. Arr protects labels still referenced by titles or settings, including an old label when a shorter label already exists. Existing `keyword_tags` settings are ignored.
 
+## Movie collection status
+
+Radarr gets `collection-yes` when TMDB links the movie to a collection and `collection-no` when TMDB has no collection for it. Individual collection names do not generate labels. Sonarr does not get movie collection tags.
+
 ## Duplicate labels
 
 A full scan merges `christmas` into `holiday-christmas`, `halloween` into `holiday-halloween`, `incinemas` and `intheaters-true` into `release-theatrical`, and stand-up label variants into `genre-standup`. Existing assignments are carried forward as curated tags. New holiday classifications still use the reviewed list or per-title overrides. The scan retargets auto-tagging outputs, and deletes duplicate labels when Arr reports they are unused.
@@ -68,7 +72,7 @@ When you have multiple instances of the same app, give each one its own executab
 exec python3 /path/to/classify.py --config /path/to/config.json --instance movies
 ```
 
-Run `chmod +x` on your script or wrapper. The classifier manages labels starting with `genre-`, `holiday-`, `style-`, `release-`, or `mpaa-`, standard U.S. TV rating labels, and old `classify-*` labels. It also detaches explicitly configured `legacy_holiday_tags`. Repeated runs with the same metadata make no tag changes.
+Run `chmod +x` on your script or wrapper. The classifier manages labels starting with `genre-`, `holiday-`, `style-`, `release-`, or `mpaa-`, standard U.S. TV rating labels, the two collection status labels, and old `classify-*` labels. It also detaches explicitly configured `legacy_holiday_tags`. Repeated runs with the same metadata make no tag changes.
 
 ## Correct a title
 

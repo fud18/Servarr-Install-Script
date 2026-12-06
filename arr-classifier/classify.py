@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 LEGACY_PREFIX = "classify-"
 MANAGED_PREFIXES = ("genre-", "holiday-", "style-", "release-", "mpaa-")
 COLLECTION_PREFIX = "collection-"
+COLLECTION_TAGS = {"collection-yes", "collection-no"}
 TAG_ALIASES = {
     "christmas": "holiday-christmas",
     "halloween": "holiday-halloween",
@@ -179,6 +180,7 @@ def metadata_tags(tmdb, config, app, item, inherited=()):
         releases = media["release_dates"]["results"]
         tags = release_tags(releases, config["release_country"], date.today())
         tags.add(movie_certification(releases))
+        tags.add("collection-yes" if media["belongs_to_collection"] else "collection-no")
         tags.update(f"holiday-{holiday}" for holiday, ids in HOLIDAY_MOVIES.items()
                     if source_id in ids)
         override_key = f"movie:{source_id}"
@@ -265,7 +267,8 @@ def merge_duplicate_tags(arr, endpoint, dry_run):
 def managed_label(label):
     return (label.startswith(MANAGED_PREFIXES)
             or label.upper() in TV_CERTIFICATIONS
-            or label == "tv-rating-unknown")
+            or label == "tv-rating-unknown"
+            or label in COLLECTION_TAGS)
 
 
 def rename_legacy_tags(arr, tag_ids, dry_run, required=()):
