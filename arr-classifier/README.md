@@ -2,13 +2,24 @@
 
 One Python 3 script can tag any number of Radarr and Sonarr instances. Tags are attached to library entries, which lets you use them in Arr filters. Radarr tagging is per movie. Sonarr tagging is per series, so a single holiday episode does not create a tag on its series.
 
-TMDB supplies genres, original language, release or first-air year, and keywords. Movies are matched by their TMDB ID. Sonarr series are matched by their TVDB ID through TMDB. If a series cannot be matched uniquely or a metadata request fails, the script reports the title and leaves its existing tags in place.
+TMDB supplies genres, production-style keywords, U.S. ratings, theatrical release dates, and movie collections. Movies are matched by their TMDB ID. Sonarr series are matched by their TVDB ID through TMDB. If a series cannot be matched uniquely or a metadata request fails, the script reports the title and leaves its existing tags in place.
 
-Example filters include `classify-genre-horror`, `classify-holiday-halloween`, `classify-holiday-christmas`, `classify-theme-ghosts`, `classify-decade-1990s`, and `classify-language-ja`. Theme rules match exact normalized TMDB keywords.
+| Category | Example tags |
+| --- | --- |
+| Genre | `classify-genre-horror` |
+| Holiday premise | `classify-holiday-christmas` |
+| Production style | `classify-style-anime`, `classify-style-stop-motion`, `classify-style-live-action`, `classify-style-concert-film`, `classify-style-stand-up`, `classify-style-silent-film` |
+| U.S. movie certification | `classify-mpaa-pg-13`, `classify-mpaa-unrated`, `classify-mpaa-unknown` |
+| U.S. TV parental rating | `classify-tv-14`, `classify-tv-rating-unknown` |
+| Movie collection | `classify-collection-harry-potter` |
+
+Production styles require matching TMDB keywords. Movie collections use TMDB's collection name, and broader franchises can be added with per-title overrides. U.S. ratings are independent of the theatrical market setting. When multiple movie certifications exist, the classifier prefers a rated U.S. cut, then a theatrical release, then the earliest dated entry.
+
+After an upgrade, a full scan replaces outdated classifier tags, including former theme, decade, language, and format tags. Existing `keyword_tags` settings are ignored.
 
 ## Holiday movies
 
-A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. Titles outside the list and your overrides receive no holiday tag until reviewed. Existing `holiday-*` entries in `keyword_tags` are ignored, including for Sonarr.
+A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. Titles outside the list and your overrides receive no holiday tag until reviewed.
 
 A full rescan removes stale `classify-holiday-*` tags. To migrate older plain tags such as `christmas`, add `"legacy_holiday_tags": ["christmas"]` inside the relevant instance in `config.json`. This detaches the exact listed tags from successfully checked titles and uses `classify-holiday-*` for approved titles. Preview the migration with `--all --dry-run` before applying it.
 
@@ -24,7 +35,7 @@ The example checks all countries. Change `release_country` to an ISO country cod
 | `classify-release-no-theatrical-record` | A digital, physical, or TV release has occurred and TMDB lists no past or upcoming theatrical release. |
 | `classify-release-theatrical-unknown` | Insufficient evidence, including premiere-only records. |
 
-For your removal shortlist, filter on `classify-release-no-theatrical-record`. TMDB can omit theatrical dates, so review the shortlist before removing anything. Premiere, digital, physical, and TV dates receive separate format tags. The classifier makes no changes to files, paths, or monitoring.
+For your removal shortlist, filter on `classify-release-no-theatrical-record`. TMDB can omit theatrical dates, so review the shortlist before removing anything. The classifier makes no changes to files, paths, or monitoring.
 
 ## Install
 

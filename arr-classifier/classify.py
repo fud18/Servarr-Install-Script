@@ -31,6 +31,20 @@ HOLIDAY_MOVIES = {
     "easter": {50359},         # Hop
     "groundhog-day": {137},    # Groundhog Day
 }
+MOVIE_CERTIFICATIONS = {
+    "G": "g", "PG": "pg", "PG-13": "pg-13", "R": "r", "NC-17": "nc-17",
+    "X": "x", "GP": "gp", "M": "m", "M/PG": "m-pg",
+    "NR": "unrated", "UR": "unrated", "NOT RATED": "unrated", "UNRATED": "unrated",
+}
+TV_CERTIFICATIONS = {"TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "TV-PG", "TV-14", "TV-MA"}
+STYLE_KEYWORDS = {
+    "anime": {"anime"},
+    "stop-motion": {"stop-motion", "stop-motion-animation", "claymation"},
+    "live-action": {"live-action", "live-action-film"},
+    "concert-film": {"concert-film", "concert-movie"},
+    "stand-up": {"stand-up-comedy", "stand-up-special", "stand-up-comedy-special"},
+    "silent-film": {"silent-film", "silent-movie", "silent-cinema"},
+}
 APPS = {
     "radarr": ("movie", "Movie", {"Grab", "MovieAdded", "Download", "Rename"}),
     "sonarr": ("series", "Series", {"Grab", "SeriesAdd", "Download", "Rename"}),
@@ -99,10 +113,33 @@ def release_tags(groups, country, today):
     else:
         status = "theatrical-unknown"
 
-    formats = {1: "premiere", 4: "digital", 5: "physical", 6: "tv"}
-    return {f"release-{status}"} | {
-        f"format-{label}" for kind, label in formats.items() if kind in releases
-    }
+    return {f"release-{status}"}
+
+
+def movie_certification(groups):
+    # Prefer an actual U.S. rating to an unrated cut, then prefer theatrical dates.
+    candidates = []
+    for group in groups:
+        if group["iso_3166_1"] != "US":
+            continue
+        for entry in group["release_dates"]:
+            label = MOVIE_CERTIFICATIONS.get((entry.get("certification") or "").strip().upper())
+            if label:
+                candidates.append((
+                    label == "unrated",
+                    entry["type"] not in {2, 3},
+                    entry.get("release_date") or "",
+                    label,
+                ))
+    return "mpaa-" + (min(candidates)[-1] if candidates else "unknown")
+
+
+def tv_certification(entries):
+    for entry in entries:
+        rating = (entry.get("rating") or "").strip().upper()
+        if entry["iso_3166_1"] == "US" and rating in TV_CERTIFICATIONS:
+            return rating.lower()
+    return "tv-rating-unknown"
 
 
 def metadata_tags(tmdb, config, app, item):
@@ -110,8 +147,13 @@ def metadata_tags(tmdb, config, app, item):
         source_id = int(item["tmdbId"])
         media = tmdb.call(f"movie/{source_id}", append_to_response="keywords,release_dates")
         keywords = media["keywords"]["keywords"]
-        date_field = "release_date"
-        tags = release_tags(media["release_dates"]["results"], config["release_country"], date.today())
+        releases = media["release_dates"]["results"]
+        tags = release_tags(releases, config["release_country"], date.today())
+        tags.add(movie_certification(releases))
+        collection = slug((media.get("belongs_to_collection") or {}).get("name") or "")
+        collection = collection.removesuffix("-collection")
+        if collection:
+            tags.add(f"collection-{collection}")
         tags.update(f"holiday-{holiday}" for holiday, ids in HOLIDAY_MOVIES.items()
                     if source_id in ids)
         override_key = f"movie:{source_id}"
@@ -120,25 +162,15 @@ def metadata_tags(tmdb, config, app, item):
         matches = tmdb.call(f"find/{source_id}", external_source="tvdb_id")["tv_results"]
         if len(matches) != 1:
             raise ValueError(f"TVDB {source_id}: expected one TMDB TV match, got {len(matches)}")
-        media = tmdb.call(f"tv/{matches[0]['id']}", append_to_response="keywords")
+        media = tmdb.call(f"tv/{matches[0]['id']}", append_to_response="keywords,content_ratings")
         keywords = media["keywords"]["results"]
-        date_field = "first_air_date"
-        tags = set()
+        tags = {tv_certification(media["content_ratings"]["results"])}
         override_key = f"tvdb:{source_id}"
 
     tags.update(f"genre-{slug(genre['name'])}" for genre in media["genres"])
     names = {slug(keyword["name"]) for keyword in keywords}
-    for label, candidates in config["keyword_tags"].items():
-        if label.startswith("holiday-"):
-            continue
-        if names.intersection(slug(candidate) for candidate in candidates):
-            tags.add(label)
-    year = (media.get(date_field) or "")[:4]
-    if len(year) == 4 and year.isdecimal():
-        tags.add(f"decade-{int(year) // 10 * 10}s")
-    language = slug(media.get("original_language") or "")
-    if language:
-        tags.add(f"language-{language}")
+    tags.update(f"style-{style}" for style, candidates in STYLE_KEYWORDS.items()
+                if names.intersection(candidates))
     override = config.get("overrides", {}).get(override_key, {})
     tags.update(override.get("add", []))
     tags.difference_update(override.get("remove", []))

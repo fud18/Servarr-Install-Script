@@ -13,37 +13,5 @@
       "api_key": "PASTE_SONARR_API_KEY"
     }
   },
-  "keyword_tags": {
-    "theme-superhero": ["superhero", "superhero team", "superhero film"],
-    "theme-heist": ["heist", "bank robbery", "art theft", "diamond heist"],
-    "theme-slasher": ["slasher", "masked killer"],
-    "theme-folk-horror": ["folk horror"],
-    "theme-found-footage": ["found footage"],
-    "theme-ghosts": ["ghost", "haunting", "haunted house"],
-    "theme-vampires": ["vampire", "vampires"],
-    "theme-zombies": ["zombie", "zombies", "zombie apocalypse"],
-    "theme-witches": ["witch", "witchcraft", "coven"],
-    "theme-monsters": ["monster", "kaiju", "giant monster", "creature feature"],
-    "theme-alien-contact": ["alien invasion", "first contact", "extraterrestrial life"],
-    "theme-space": ["outer space", "space travel", "space exploration", "space opera"],
-    "theme-time-travel": ["time travel", "time loop"],
-    "theme-post-apocalyptic": ["post-apocalyptic future", "post apocalypse", "post-apocalyptic"],
-    "theme-survival": ["survival", "survival horror", "wilderness survival"],
-    "theme-disaster": ["natural disaster", "disaster movie", "earthquake", "tsunami"],
-    "theme-sports": ["sports", "sports team", "sports competition"],
-    "theme-true-story": ["based on true story", "based on a true story", "based on real events"],
-    "theme-biography": ["biography", "biopic"],
-    "theme-coming-of-age": ["coming of age"],
-    "theme-road-trip": ["road trip", "road movie"],
-    "theme-whodunit": ["whodunit", "murder mystery"],
-    "theme-courtroom": ["courtroom", "courtroom drama", "court case"],
-    "theme-espionage": ["espionage", "spy", "secret agent"],
-    "theme-martial-arts": ["martial arts", "kung fu", "karate"],
-    "theme-anime": ["anime"],
-    "theme-stop-motion": ["stop motion", "stop-motion animation"],
-    "theme-lgbtq": ["lgbt", "lgbtq", "lgbtq+", "queer"],
-    "theme-concert": ["concert film", "concert"],
-    "theme-stand-up": ["stand-up comedy", "stand up comedy", "stand-up special"]
-  },
   "overrides": {}
 }
