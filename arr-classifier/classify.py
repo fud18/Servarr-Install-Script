@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Classify Radarr movies and Sonarr series with TMDB metadata."""
+import argparse
+from datetime import date
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+PREFIX = "classify-"
+# Reviewed TMDB movie IDs whose plots revolve around the holiday.
+HOLIDAY_MOVIES = {
+    "christmas": {
+        771,     # Home Alone
+        772,     # Home Alone 2: Lost in New York
+        5825,    # National Lampoon's Christmas Vacation
+        8871,    # How the Grinch Stole Christmas
+        10719,   # Elf
+        508965,  # Klaus
+    },
+    "halloween": {
+        10439,   # Hocus Pocus
+        23202,   # Trick 'r Treat
+    },
+    "easter": {50359},         # Hop
+    "groundhog-day": {137},    # Groundhog Day
+}
+APPS = {
+    "radarr": ("movie", "Movie", {"Grab", "MovieAdded", "Download", "Rename"}),
+    "sonarr": ("series", "Series", {"Grab", "SeriesAdd", "Download", "Rename"}),
+}
+
+
+def slug(value):
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def secret(settings, key):
+    env = settings.get(f"{key}_env")
+    value = os.environ.get(env) if env else settings.get(key)
+    if not value:
+        raise ValueError(f"Missing {env or key}")
+    return value
+
+
+class API:
+    def __init__(self, base, headers):
+        if not base.startswith(("http://", "https://")):
+            raise ValueError("API URLs must begin with http:// or https://")
+        self.base = base.rstrip("/")
+        self.headers = headers
+
+    def call(self, path, method="GET", body=None, **query):
+        url = f"{self.base}/{path}"
+        if query:
+            url += "?" + urlencode(query)
+        data = json.dumps(body).encode() if body is not None else None
+        request = Request(url, data, self.headers, method=method)
+        try:
+            with urlopen(request, timeout=25) as response:
+                payload = response.read()
+        except HTTPError as error:
+            raise ValueError(f"{method} {path}: HTTP {error.code}") from error
+        except URLError as error:
+            raise ValueError(f"{method} {path}: {error.reason}") from error
+        return json.loads(payload) if payload else None
+
+
+def release_tags(groups, country, today):
+    # TMDB types: 1 premiere, 2 limited theatrical, 3 theatrical,
+    # 4 digital, 5 physical, 6 TV. Premieres alone do not confirm a run.
+    releases = set()
+    future_theatrical = False
+    for group in groups:
+        if country != "ALL" and group["iso_3166_1"] != country:
+            continue
+        for entry in group["release_dates"]:
+            released = date.fromisoformat(entry["release_date"][:10])
+            kind = entry["type"]
+            if released <= today:
+                releases.add(kind)
+            elif kind in {2, 3}:
+                future_theatrical = True
+
+    if 3 in releases:
+        status = "theatrical"
+    elif 2 in releases:
+        status = "limited-theatrical"
+    elif future_theatrical:
+        status = "theatrical-scheduled"
+    elif releases & {4, 5, 6}:
+        status = "no-theatrical-record"
+    else:
+        status = "theatrical-unknown"
+
+    formats = {1: "premiere", 4: "digital", 5: "physical", 6: "tv"}
+    return {f"release-{status}"} | {
+        f"format-{label}" for kind, label in formats.items() if kind in releases
+    }
+
+
+def metadata_tags(tmdb, config, app, item):
+    if app == "radarr":
+        source_id = int(item["tmdbId"])
+        media = tmdb.call(f"movie/{source_id}", append_to_response="keywords,release_dates")
+        keywords = media["keywords"]["keywords"]
+        date_field = "release_date"
+        tags = release_tags(media["release_dates"]["results"], config["release_country"], date.today())
+        tags.update(f"holiday-{holiday}" for holiday, ids in HOLIDAY_MOVIES.items()
+                    if source_id in ids)
+        override_key = f"movie:{source_id}"
+    else:
+        source_id = int(item["tvdbId"])
+        matches = tmdb.call(f"find/{source_id}", external_source="tvdb_id")["tv_results"]
+        if len(matches) != 1:
+            raise ValueError(f"TVDB {source_id}: expected one TMDB TV match, got {len(matches)}")
+        media = tmdb.call(f"tv/{matches[0]['id']}", append_to_response="keywords")
+        keywords = media["keywords"]["results"]
+        date_field = "first_air_date"
+        tags = set()
+        override_key = f"tvdb:{source_id}"
+
+    tags.update(f"genre-{slug(genre['name'])}" for genre in media["genres"])
+    names = {slug(keyword["name"]) for keyword in keywords}
+    for label, candidates in config["keyword_tags"].items():
+        if label.startswith("holiday-"):
+            continue
+        if names.intersection(slug(candidate) for candidate in candidates):
+            tags.add(label)
+    year = (media.get(date_field) or "")[:4]
+    if len(year) == 4 and year.isdecimal():
+        tags.add(f"decade-{int(year) // 10 * 10}s")
+    language = slug(media.get("original_language") or "")
+    if language:
+        tags.add(f"language-{language}")
+    override = config.get("overrides", {}).get(override_key, {})
+    tags.update(override.get("add", []))
+    tags.difference_update(override.get("remove", []))
+    if any(not tag or slug(tag) != tag for tag in tags):
+        raise ValueError("Tag names must use lowercase letters, digits, and hyphens")
+    return {PREFIX + tag for tag in tags}
+
+
+def sync_tags(arr, endpoint, item_id, desired, dry_run, legacy_holiday_tags=()):
+    item = arr.call(f"{endpoint}/{item_id}")
+    tag_ids = {tag["label"]: tag["id"] for tag in arr.call("tag")}
+    attached = set(item.get("tags", []))
+    current = {
+        label for label, tag_id in tag_ids.items()
+        if tag_id in attached and (label.startswith(PREFIX) or label in legacy_holiday_tags)
+    }
+    add = sorted(desired - current)
+    remove = sorted(current - desired)
+    if not add and not remove:
+        return False
+    if not dry_run:
+        for label in add:
+            if label not in tag_ids:
+                tag_ids[label] = arr.call("tag", "POST", {"label": label})["id"]
+        id_field = "movieIds" if endpoint == "movie" else "seriesIds"
+        for mode, labels in (("add", add), ("remove", remove)):
+            if labels:
+                arr.call(f"{endpoint}/editor", "PUT", {
+                    id_field: [item_id],
+                    "tags": [tag_ids[label] for label in labels],
+                    "applyTags": mode,
+                })
+    action = "would change" if dry_run else "updated"
+    print(f"{item.get('title', item_id)} [{item_id}] {action} +{add} -{remove}", flush=True)
+    return True
+
+
+def event_context():
+    events = []
+    for app, (_, subject, _) in APPS.items():
+        name = app.capitalize()
+        event = os.environ.get(f"{name}_EventType")
+        if event:
+            events.append((app, event, os.environ.get(f"{name}_{subject}_Id")))
+    if len(events) > 1:
+        raise ValueError("Received multiple Arr event contexts")
+    return events[0] if events else None
+
+
+def run(config_path, args, event):
+    config = json.loads(config_path.read_text())
+    country = config["release_country"].upper()
+    if country != "ALL" and not re.fullmatch("[A-Z]{2}", country):
+        raise ValueError("release_country must be ALL or a two-letter country code")
+    config["release_country"] = country
+    tmdb = API("https://api.themoviedb.org/3", {
+        "Authorization": "Bearer " + secret(config, "tmdb_token"),
+        "Accept": "application/json",
+    })
+    instances = config["instances"]
+    if args.instance and args.instance not in instances:
+        raise ValueError(f"Unknown instance {args.instance!r}")
+    chosen = {name: settings for name, settings in instances.items()
+              if not args.instance or name == args.instance}
+    if event:
+        chosen = {name: settings for name, settings in chosen.items() if settings["app"] == event[0]}
+        if len(chosen) != 1:
+            raise ValueError("An event needs one matching instance. Set --instance in its hook.")
+    if not chosen:
+        raise ValueError("No Arr instances configured")
+
+    errors = 0
+    for name, settings in chosen.items():
+        try:
+            endpoint = APPS[settings["app"]][0]
+            arr = API(settings["url"].rstrip("/") + "/api/v3", {
+                "X-Api-Key": secret(settings, "api_key"),
+                "Content-Type": "application/json",
+            })
+            if event:
+                items = [arr.call(f"{endpoint}/{int(event[2])}")]
+            else:
+                items = arr.call(endpoint)
+        except (ValueError, OSError, KeyError) as error:
+            print(f"{name}: {error}", file=sys.stderr, flush=True)
+            errors += 1
+            continue
+
+        changed = failed = 0
+        for item in items:
+            try:
+                with config_path.with_suffix(config_path.suffix + ".lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    desired = metadata_tags(tmdb, config, settings["app"], item)
+                    changed += sync_tags(arr, endpoint, item["id"], desired, args.dry_run,
+                                         settings.get("legacy_holiday_tags", []))
+            except (ValueError, OSError, KeyError, TypeError) as error:
+                print(f"{name} {item.get('title', item.get('id'))}: {error}",
+                      file=sys.stderr, flush=True)
+                failed += 1
+        action = "would change" if args.dry_run else "changed"
+        print(f"{name}: {len(items)} checked, {changed} {action}, {failed} failed", flush=True)
+        errors += failed
+    return int(errors > 0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=Path(__file__).with_name("config.json"))
+    parser.add_argument("--instance", help="Limit to this configured instance")
+    parser.add_argument("--all", action="store_true", help="Scan the full library, ignoring hook variables")
+    parser.add_argument("--dry-run", action="store_true", help="Preview changes without updating Arr")
+    args = parser.parse_args()
+    try:
+        event = None if args.all else event_context()
+        if event and event[1].lower() == "test":
+            print("Arr custom script is executable")
+            return 0
+        if event and event[1] not in APPS[event[0]][2]:
+            return 0
+        if event and not event[2]:
+            raise ValueError(f"{event[1]} event is missing a library ID")
+        return run(args.config.resolve(), args, event)
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        print(f"arr-classifier: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

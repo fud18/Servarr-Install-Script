@@ -1,0 +1,72 @@
+# Arr library classifier
+
+One Python 3 script can tag any number of Radarr and Sonarr instances. Tags are attached to library entries, which lets you use them in Arr filters. Radarr tagging is per movie. Sonarr tagging is per series, so a single holiday episode does not create a tag on its series.
+
+TMDB supplies genres, original language, release or first-air year, and keywords. Movies are matched by their TMDB ID. Sonarr series are matched by their TVDB ID through TMDB. If a series cannot be matched uniquely or a metadata request fails, the script reports the title and leaves its existing tags in place.
+
+Example filters include `classify-genre-horror`, `classify-holiday-halloween`, `classify-holiday-christmas`, `classify-theme-ghosts`, `classify-decade-1990s`, and `classify-language-ja`. Theme rules match exact normalized TMDB keywords.
+
+## Holiday movies
+
+A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. Titles outside the list and your overrides receive no holiday tag until reviewed. Existing `holiday-*` entries in `keyword_tags` are ignored, including for Sonarr.
+
+A full rescan removes stale `classify-holiday-*` tags. To migrate older plain tags such as `christmas`, add `"legacy_holiday_tags": ["christmas"]` inside the relevant instance in `config.json`. This detaches the exact listed tags from successfully checked titles and uses `classify-holiday-*` for approved titles. Preview the migration with `--all --dry-run` before applying it.
+
+## Theatrical history
+
+The example checks all countries. Change `release_country` to an ISO country code such as `US` for theater history in that market. Only release dates on or before the run date count as having happened.
+
+| Movie tag | TMDB evidence in the configured market |
+| --- | --- |
+| `classify-release-theatrical` | A theatrical release has occurred. |
+| `classify-release-limited-theatrical` | A limited theatrical release has occurred. |
+| `classify-release-theatrical-scheduled` | A future theatrical release is listed. |
+| `classify-release-no-theatrical-record` | A digital, physical, or TV release has occurred and TMDB lists no past or upcoming theatrical release. |
+| `classify-release-theatrical-unknown` | Insufficient evidence, including premiere-only records. |
+
+For your removal shortlist, filter on `classify-release-no-theatrical-record`. TMDB can omit theatrical dates, so review the shortlist before removing anything. Premiere, digital, physical, and TV dates receive separate format tags. The classifier makes no changes to files, paths, or monitoring.
+
+## Install
+
+1. Put `classify.py` and `config.example.json` in a directory your Arr processes can see. Python 3 must be available to each process. For Docker, run Python inside each Arr container and mount the directory at a path visible in that container. The process needs write access to the directory to share a lock between simultaneous runs.
+2. Copy `config.example.json` to `config.json`. Fill in the TMDB API **Read Access Token**, instance URLs, and API keys from **Settings → General** in each Arr. If an instance uses a URL base, include it in its URL. Use URLs reachable from the process running the script. In Docker, a loopback URL reaches only the current container. Remove unused entries or give each additional instance a unique name. Restrict access to the config when storing credentials there. For environment variables, replace `tmdb_token` with `tmdb_token_env` and `api_key` with `api_key_env`, setting each value to the name of the environment variable.
+3. From a shell with access to the config and Arr URLs, preview a manual scan, then apply it.
+
+```sh
+python3 /path/to/classify.py --all --dry-run
+python3 /path/to/classify.py --all
+```
+
+A manual scan checks every movie or series in the selected libraries, including entries with no downloaded files. Add `--instance movies` to scan just the configured instance called `movies`. Use `--config /path/to/config.json` if you store the config elsewhere. A scan continues through individual metadata failures and exits nonzero if any failed.
+
+## Connect automatic events
+
+In each instance, go to **Settings → Connect → Add → Custom Script**. With one configured instance of each app type, point the connection directly to the executable `classify.py`. The script reads the event and library ID from Arr and processes only that entry.
+
+- **Radarr** → Enable On Movie Added, On File Import, and On File Upgrade.
+- **Sonarr** → Enable On Series Add, On File Import, and On File Upgrade. Choose On Import Complete instead of On File Import if you prefer to run once after a season pack completes.
+- Both apps can also use On Grab or On Rename if desired. The **Test** button checks script invocation. Use a dry run to check API access and credentials.
+
+When you have multiple instances of the same app, give each one its own executable wrapper. Point its Custom Script connection at that wrapper and adjust `movies` to match the relevant config entry.
+
+```sh
+#!/bin/sh
+exec python3 /path/to/classify.py --config /path/to/config.json --instance movies
+```
+
+Run `chmod +x` on your script or wrapper. The `classify-` prefix is reserved for the classifier. It removes outdated classifier tags and preserves tags outside that prefix unless you list them under `legacy_holiday_tags`. Repeated runs with the same metadata make no tag changes.
+
+## Correct a title
+
+In `config.json`, key movie overrides by `movie:TMDB_ID` and series overrides by `tvdb:TVDB_ID`. Supply tag names without the `classify-` prefix. For example, to add Christmas and remove Halloween on a specific movie:
+
+```json
+"overrides": {
+  "movie:12345": {
+    "add": ["holiday-christmas"],
+    "remove": ["holiday-halloween"]
+  }
+}
+```
+
+The metadata provider and release type definitions are documented by [TMDB](https://developer.themoviedb.org/reference/movie-release-dates).
