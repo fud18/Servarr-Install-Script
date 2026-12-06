@@ -25,6 +25,10 @@ TAG_ALIASES = {
     "release-theatrical": "theatrical-release-yes",
     "release-limited-theatrical": "theatrical-release-yes",
     "theatrical-verified": "theatrical-release-yes",
+    "release-theatrical-scheduled": "theatrical-release-yes",
+    "release-no-theatrical-record": "theatrical-release-no",
+    "release-theatrical-unknown": "theatrical-release-no",
+    "physical": "physical-media",
 }
 MERGED_TAGS = frozenset(TAG_ALIASES.values()) | {"genre-standup"}
 # Reviewed TMDB movie IDs whose plots revolve around the holiday.
@@ -145,14 +149,23 @@ class API:
 
 
 def release_tags(groups, country, today):
-    # TMDB types 2 and 3 are limited and general theatrical releases.
+    # TMDB types 2 and 3 include scheduled theatrical releases. Type 5 is physical media.
+    theatrical = False
+    physical = False
     for group in groups:
         if country != "ALL" and group["iso_3166_1"] != country:
             continue
         for entry in group["release_dates"]:
-            if entry["type"] in {2, 3} and date.fromisoformat(entry["release_date"][:10]) <= today:
-                return {"theatrical-release-yes"}
-    return {"theatrical-release-no"}
+            kind = entry["type"]
+            if kind not in {2, 3, 5} or not entry.get("release_date"):
+                continue
+            released = date.fromisoformat(entry["release_date"][:10])
+            theatrical |= kind in {2, 3}
+            physical |= kind == 5 and released <= today
+    tags = {"theatrical-release-yes" if theatrical else "theatrical-release-no"}
+    if physical:
+        tags.add("physical-media")
+    return tags
 
 
 def holiday_plot_tags(title, overview):
@@ -223,7 +236,7 @@ def metadata_tags(tmdb, config, app, item, inherited=()):
         tags.add("genre-standup")
     if app == "radarr" and "theatrical-release-yes" in inherited:
         tags.discard("theatrical-release-no")
-    tags.update(inherited)
+    tags.update(set(inherited) - {"theatrical-release-no"})
     override = config.get("overrides", {}).get(override_key, {})
     tags.update(tag for tag in override.get("add", []) if not tag.startswith(COLLECTION_PREFIX))
     tags.difference_update(override.get("remove", []))
@@ -305,7 +318,8 @@ def managed_label(label):
     return (label.startswith(MANAGED_PREFIXES)
             or label.upper() in TV_CERTIFICATIONS
             or label == "tv-rating-unknown"
-            or label in COLLECTION_TAGS)
+            or label in COLLECTION_TAGS
+            or label == "physical-media")
 
 
 def rename_legacy_tags(arr, tag_ids, dry_run, required=()):

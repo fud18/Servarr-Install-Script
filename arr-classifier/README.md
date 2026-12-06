@@ -22,7 +22,7 @@ Radarr gets `collection-yes` when TMDB links the movie to a collection and `coll
 
 ## Duplicate labels
 
-A full scan merges `christmas` into `holiday-christmas`, `halloween` into `holiday-halloween`, `incinemas` and `intheaters-true` into `theatrical-release-yes`, and stand-up label variants into `genre-standup`. Existing assignments are carried forward as curated tags. New holiday classifications use reviewed titles, explicit plot evidence, or per-title overrides. The scan retargets auto-tagging outputs, and checks each old label immediately after merging it and deletes it when Arr reports it is unused.
+A full scan merges `christmas` into `holiday-christmas`, `halloween` into `holiday-halloween`, `incinemas` and `intheaters-true` into `theatrical-release-yes`, and stand-up label variants into `genre-standup`. Existing assignments are carried forward as curated tags. New holiday classifications use reviewed titles, explicit plot evidence, or per-title overrides. It also merges `physical` into `physical-media`, older no-record and unknown theatrical labels into `theatrical-release-no`, and the scheduled theatrical label into `theatrical-release-yes`. The scan retargets auto-tagging outputs, and checks each old label immediately after merging it and deletes it when Arr reports it is unused.
 
 ## Holiday movies
 
@@ -32,12 +32,12 @@ A full rescan removes stale `holiday-*` tags. To migrate older plain tags such a
 
 ## Theatrical history
 
-The example checks all countries. Change `release_country` to an ISO country code such as `US` for theater history in that market. Only release dates on or before the run date count as having happened.
+The example checks all countries. Change `release_country` to an ISO country code such as `US` for theater history in that market. Scheduled theatrical releases count as yes. A dated physical release earns `physical-media` once its release date arrives.
 
 | Movie tag | Evidence |
 | --- | --- |
-| `theatrical-release-yes` | A theatrical or limited theatrical release has occurred, or a previously confirmed theatrical assignment was migrated. |
-| `theatrical-release-no` | No past theatrical release is recorded in the configured market. Missing dates and future releases fall here. |
+| `theatrical-release-yes` | A theatrical or limited theatrical release is recorded, including a future date, or a positive legacy theatrical tag was migrated. |
+| `theatrical-release-no` | No dated theatrical release is recorded in the configured market. Missing dates fall here. |
 
 Review `theatrical-release-no` before using it as a removal shortlist because TMDB can omit theatrical dates. The classifier makes no changes to files, paths, or monitoring.
 
