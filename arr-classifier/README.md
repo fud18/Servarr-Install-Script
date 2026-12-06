@@ -58,7 +58,7 @@ To check specific Radarr movies, use `--tmdb-id` once per movie, for example `ar
 
 ## Connect automatic events
 
-In each instance, go to **Settings → Connect → Add → Custom Script**. With one configured instance of each app type, point the connection directly to the executable `classify.py`. The script reads the event and library ID from Arr and processes only that entry.
+In each instance, go to **Settings → Connect → Add → Custom Script**. With one configured instance of each app type, point the connection directly to the executable `classify.py`. The script reads the event and library ID from Arr and processes only that entry. Use `--all` explicitly for a manual full scan.
 
 - **Radarr** → Enable On Movie Added, On File Import, and On File Upgrade.
 - **Sonarr** → Enable On Series Add, On File Import, and On File Upgrade. Choose On Import Complete instead of On File Import if you prefer to run once after a season pack completes.

@@ -449,12 +449,13 @@ def prune_unused_tags(arr, endpoint, prefix=None):
 
 
 def event_context():
+    # Arr uses a .NET StringDictionary, which lowercases environment keys.
+    environment = {key.lower(): value for key, value in os.environ.items()}
     events = []
     for app, (_, subject, _) in APPS.items():
-        name = app.capitalize()
-        event = os.environ.get(f"{name}_EventType")
+        event = environment.get(f"{app}_eventtype")
         if event:
-            events.append((app, event, os.environ.get(f"{name}_{subject}_Id")))
+            events.append((app, event, environment.get(f"{app}_{subject.lower()}_id")))
     if len(events) > 1:
         raise ValueError("Received multiple Arr event contexts")
     return events[0] if events else None
@@ -646,7 +647,10 @@ def main():
     if args.tmdb_id and any(movie_id < 1 for movie_id in args.tmdb_id):
         parser.error("--tmdb-id requires positive movie IDs")
     try:
-        event = None if args.all or args.tmdb_id or args.christmas_only else event_context()
+        manual = args.all or args.tmdb_id or args.christmas_only
+        event = None if manual else event_context()
+        if not manual and not event:
+            raise ValueError("No Arr event detected. Use --all to run a manual full scan.")
         if event and event[1].lower() == "test":
             print("Arr custom script is executable")
             return 0
