@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 
 PREFIX = "classify-"
+COLLECTION_PREFIX = "collection-"
 # Reviewed TMDB movie IDs whose plots revolve around the holiday.
 HOLIDAY_MOVIES = {
     "christmas": {
@@ -168,7 +169,7 @@ def metadata_tags(tmdb, config, app, item):
     tags.update(f"style-{style}" for style, candidates in STYLE_KEYWORDS.items()
                 if names.intersection(candidates))
     override = config.get("overrides", {}).get(override_key, {})
-    tags.update(override.get("add", []))
+    tags.update(tag for tag in override.get("add", []) if not tag.startswith(COLLECTION_PREFIX))
     tags.difference_update(override.get("remove", []))
     if any(not tag or slug(tag) != tag for tag in tags):
         raise ValueError("Tag names must use lowercase letters, digits, and hyphens")
@@ -204,12 +205,35 @@ def sync_tags(arr, endpoint, item_id, desired, dry_run, legacy_holiday_tags=()):
     return True
 
 
-def prune_unused_tags(arr, endpoint):
+def remove_collection_tags(arr, endpoint, dry_run):
+    media_key = "movieIds" if endpoint == "movie" else "seriesIds"
+    prefix = PREFIX + COLLECTION_PREFIX
+    collection_tags = [tag for tag in arr.call("tag/detail") if tag["label"].startswith(prefix)]
+    if not collection_tags:
+        return 0
+    tag_ids = [tag["id"] for tag in collection_tags]
+    title_ids = sorted({title_id for tag in collection_tags for title_id in tag[media_key]})
+    if dry_run:
+        print(f"Would detach collection tags from {len(title_ids)} titles", flush=True)
+        return 0
+
+    for start in range(0, len(title_ids), 100):
+        arr.call(f"{endpoint}/editor", "PUT", {
+            media_key: title_ids[start:start + 100],
+            "tags": tag_ids,
+            "applyTags": "remove",
+        })
+    print(f"Detached collection tags from {len(title_ids)} titles", flush=True)
+    _, failed = prune_unused_tags(arr, endpoint, prefix=prefix)
+    return failed
+
+
+def prune_unused_tags(arr, endpoint, prefix=PREFIX):
     media_key = "movieIds" if endpoint == "movie" else "seriesIds"
     removed = failed = 0
     for tag in arr.call("tag/detail"):
         label = tag["label"]
-        if not label.startswith(PREFIX) or tag.get(media_key) != []:
+        if not label.startswith(prefix) or tag.get(media_key) != []:
             continue
         if any(ids for key, ids in tag.items() if key.lower().endswith("ids")):
             continue
@@ -287,6 +311,7 @@ def run(config_path, args, event):
         raise ValueError("No Arr instances configured")
 
     errors = 0
+    lock_path = config_path.with_suffix(config_path.suffix + ".lock")
     for name, settings in chosen.items():
         try:
             endpoint = APPS[settings["app"]][0]
@@ -297,6 +322,10 @@ def run(config_path, args, event):
             if event:
                 items = [arr.call(f"{endpoint}/{int(event[2])}")]
             else:
+                print(f"{name}: removing retired collection tags before classification", flush=True)
+                with lock_path.open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    errors += remove_collection_tags(arr, endpoint, args.dry_run)
                 items = arr.call(endpoint)
                 print(f"{name}: ordering {len(items)} titles by newest file import", flush=True)
                 items = newest_first(arr, settings["app"], items)
@@ -305,7 +334,6 @@ def run(config_path, args, event):
             errors += 1
             continue
 
-        lock_path = config_path.with_suffix(config_path.suffix + ".lock")
         changed = failed = 0
         for index, item in enumerate(items, 1):
             if not event:
