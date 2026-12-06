@@ -204,6 +204,25 @@ def sync_tags(arr, endpoint, item_id, desired, dry_run, legacy_holiday_tags=()):
     return True
 
 
+def prune_unused_tags(arr, endpoint):
+    media_key = "movieIds" if endpoint == "movie" else "seriesIds"
+    removed = failed = 0
+    for tag in arr.call("tag/detail"):
+        label = tag["label"]
+        if not label.startswith(PREFIX) or tag.get(media_key) != []:
+            continue
+        if any(ids for key, ids in tag.items() if key.lower().endswith("ids")):
+            continue
+        try:
+            arr.call(f"tag/{tag['id']}", "DELETE")
+            print(f"Deleted unused tag {label}", flush=True)
+            removed += 1
+        except (OSError, ValueError) as error:
+            print(f"Could not delete unused tag {label}: {error}", file=sys.stderr, flush=True)
+            failed += 1
+    return removed, failed
+
+
 def event_context():
     events = []
     for app, (_, subject, _) in APPS.items():
@@ -286,13 +305,14 @@ def run(config_path, args, event):
             errors += 1
             continue
 
+        lock_path = config_path.with_suffix(config_path.suffix + ".lock")
         changed = failed = 0
         for index, item in enumerate(items, 1):
             if not event:
                 print(f"{name} [{index}/{len(items)}] Checking {item.get('title', item['id'])}",
                       flush=True)
             try:
-                with config_path.with_suffix(config_path.suffix + ".lock").open("a") as lock:
+                with lock_path.open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     desired = metadata_tags(tmdb, config, settings["app"], item)
                     changed += sync_tags(arr, endpoint, item["id"], desired, args.dry_run,
@@ -304,6 +324,18 @@ def run(config_path, args, event):
         action = "would change" if args.dry_run else "changed"
         print(f"{name}: {len(items)} checked, {changed} {action}, {failed} failed", flush=True)
         errors += failed
+        if event or args.dry_run:
+            continue
+        try:
+            with lock_path.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                removed, cleanup_failed = prune_unused_tags(arr, endpoint)
+            print(f"{name}: {removed} unused classifier tags deleted, "
+                  f"{cleanup_failed} cleanup failures", flush=True)
+            errors += cleanup_failed
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            print(f"{name}: unused tag cleanup failed: {error}", file=sys.stderr, flush=True)
+            errors += 1
     return int(errors > 0)
 
 

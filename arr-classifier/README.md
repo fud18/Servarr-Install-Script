@@ -14,7 +14,7 @@ TMDB supplies genres, production-style keywords, U.S. ratings, and theatrical re
 
 Production styles require matching TMDB keywords. U.S. ratings are independent of the theatrical market setting. When multiple movie certifications exist, the classifier prefers a rated U.S. cut, then a theatrical release, then the earliest dated entry.
 
-After an upgrade, a full scan replaces outdated classifier tags, including former collection, theme, decade, language, and format tags. Existing `keyword_tags` settings are ignored.
+After an upgrade, a full scan replaces outdated classifier tags, including former collection, theme, decade, language, and format tags. After applying a full scan, the classifier deletes unused `classify-*` labels. Arr's tag usage data protects tags attached to titles or referenced in settings. Cleanup runs only on full scans that apply changes. Existing `keyword_tags` settings are ignored.
 
 ## Holiday movies
 
