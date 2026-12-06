@@ -13,7 +13,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
-PREFIX = "classify-"
+LEGACY_PREFIX = "classify-"
+MANAGED_PREFIXES = ("genre-", "holiday-", "style-", "release-", "mpaa-")
 COLLECTION_PREFIX = "collection-"
 # Reviewed TMDB movie IDs whose plots revolve around the holiday.
 HOLIDAY_MOVIES = {
@@ -194,12 +195,30 @@ def metadata_tags(tmdb, config, app, item):
     tags.difference_update(override.get("remove", []))
     if any(not tag or slug(tag) != tag for tag in tags):
         raise ValueError("Tag names must use lowercase letters, digits, and hyphens")
-    return {PREFIX + tag for tag in tags}
+    return tags
 
 
-def prepare_tags(arr, planned, dry_run):
+def managed_label(label):
+    return (label.startswith(MANAGED_PREFIXES)
+            or label.upper() in TV_CERTIFICATIONS
+            or label == "tv-rating-unknown")
+
+
+def prepare_tags(arr, planned, dry_run, migrate):
     tag_ids = {tag["label"]: tag["id"] for tag in arr.call("tag")}
     required = {label for _, desired in planned for label in desired}
+    if migrate:
+        for old_label, tag_id in list(tag_ids.items()):
+            if not old_label.startswith(LEGACY_PREFIX):
+                continue
+            label = old_label[len(LEGACY_PREFIX):]
+            if label in tag_ids or not (managed_label(label) or label in required):
+                continue
+            if not dry_run:
+                arr.call(f"tag/{tag_id}", "PUT", {"id": tag_id, "label": label})
+            tag_ids[label] = tag_ids.pop(old_label)
+            action = "Would rename" if dry_run else "Renamed"
+            print(f"{action} {old_label} to {label}", flush=True)
     missing = sorted(required - tag_ids.keys())
     if not dry_run:
         for label in missing:
@@ -212,7 +231,8 @@ def sync_tags(arr, endpoint, item_id, desired, tag_ids, dry_run, legacy_holiday_
     attached = set(item.get("tags", []))
     current = {
         label for label, tag_id in tag_ids.items()
-        if tag_id in attached and (label.startswith(PREFIX) or label in legacy_holiday_tags)
+        if tag_id in attached and (managed_label(label) or label.startswith(LEGACY_PREFIX)
+                                   or label in legacy_holiday_tags or label in desired)
     }
     add = sorted(desired - current)
     remove = sorted(current - desired)
@@ -234,7 +254,7 @@ def sync_tags(arr, endpoint, item_id, desired, tag_ids, dry_run, legacy_holiday_
 
 def remove_collection_tags(arr, endpoint, dry_run):
     media_key = "movieIds" if endpoint == "movie" else "seriesIds"
-    prefix = PREFIX + COLLECTION_PREFIX
+    prefix = LEGACY_PREFIX + COLLECTION_PREFIX
     collection_tags = [tag for tag in arr.call("tag/detail") if tag["label"].startswith(prefix)]
     if not collection_tags:
         return 0
@@ -255,12 +275,14 @@ def remove_collection_tags(arr, endpoint, dry_run):
     return failed
 
 
-def prune_unused_tags(arr, endpoint, prefix=PREFIX):
+def prune_unused_tags(arr, endpoint, prefix=None):
     media_key = "movieIds" if endpoint == "movie" else "seriesIds"
     removed = failed = 0
     for tag in arr.call("tag/detail"):
         label = tag["label"]
-        if not label.startswith(prefix) or tag.get(media_key) != []:
+        eligible = (label.startswith(prefix) if prefix is not None
+                    else managed_label(label) or label.startswith(LEGACY_PREFIX))
+        if not eligible or tag.get(media_key) != []:
             continue
         if any(ids for key, ids in tag.items() if key.lower().endswith("ids")):
             continue
@@ -372,7 +394,7 @@ def run(config_path, args, event):
                 planned.append((item, desired))
                 title = item.get("title") or ""
                 if (not event and endpoint == "movie"
-                        and not any(tag.startswith(PREFIX + "holiday-") for tag in desired)
+                        and not any(tag.startswith("holiday-") for tag in desired)
                         and re.search(r"\b(?:christmas|holidays?)\b", title, re.IGNORECASE)):
                     print(f"Holiday review: {title} (TMDB {item['tmdbId']})", flush=True)
             except (ValueError, OSError, KeyError, TypeError) as error:
@@ -382,7 +404,7 @@ def run(config_path, args, event):
         try:
             with lock_path.open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                tag_ids, missing = prepare_tags(arr, planned, args.dry_run)
+                tag_ids, missing = prepare_tags(arr, planned, args.dry_run, migrate=not event)
                 if not event:
                     action = "would create" if args.dry_run else "created"
                     print(f"{name}: {action} {missing} tag labels before assignment", flush=True)

@@ -6,21 +6,21 @@ TMDB supplies genres, production-style keywords, U.S. ratings, and theatrical re
 
 | Category | Example tags |
 | --- | --- |
-| Genre | `classify-genre-horror` |
-| Holiday premise | `classify-holiday-christmas` |
-| Production style | `classify-style-anime`, `classify-style-stop-motion`, `classify-style-live-action`, `classify-style-concert-film`, `classify-style-stand-up`, `classify-style-silent-film` |
-| U.S. movie certification | `classify-mpaa-pg-13`, `classify-mpaa-unrated`, `classify-mpaa-unknown` |
-| U.S. TV parental rating | `classify-tv-14`, `classify-tv-rating-unknown` |
+| Genre | `genre-horror` |
+| Holiday premise | `holiday-christmas` |
+| Production style | `style-anime`, `style-stop-motion`, `style-live-action`, `style-concert-film`, `style-stand-up`, `style-silent-film` |
+| U.S. movie certification | `mpaa-pg-13`, `mpaa-unrated`, `mpaa-unknown` |
+| U.S. TV parental rating | `tv-14`, `tv-rating-unknown` |
 
 Production styles require matching TMDB keywords. U.S. ratings are independent of the theatrical market setting. When multiple movie certifications exist, the classifier prefers a rated U.S. cut, then a theatrical release, then the earliest dated entry.
 
-A full scan starts by detaching old `classify-collection-*` tags in bulk and deleting any now-unused collection labels. This runs before title metadata lookups. Other outdated tags, including former theme, decade, language, and format tags, are removed as titles are classified. After applying a full scan, the classifier deletes unused `classify-*` labels. Arr's tag usage data protects tags attached to titles or referenced in settings. Cleanup runs only on full scans that apply changes. Existing `keyword_tags` settings are ignored.
+A full scan starts by detaching old `classify-collection-*` tags in bulk and deleting any now-unused collection labels. This runs before title metadata lookups. Other outdated tags, including former theme, decade, language, and format tags, are removed as titles are classified. A full scan renames active legacy `classify-*` labels in place whenever the shorter name is available. If both labels exist, the scan applies the shorter tag to qualifying titles and detaches the old one. It deletes unused managed labels after assignment. Arr protects labels still referenced by titles or settings, including an old label when a shorter label already exists. Existing `keyword_tags` settings are ignored.
 
 ## Holiday movies
 
 A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. Titles outside the list and your overrides receive no holiday tag until reviewed. A full scan prints a `Holiday review:` line with the TMDB ID for untagged movies whose titles contain Christmas, Holiday, or Holidays.
 
-A full rescan removes stale `classify-holiday-*` tags. To migrate older plain tags such as `christmas`, add `"legacy_holiday_tags": ["christmas"]` inside the relevant instance in `config.json`. This detaches the exact listed tags from successfully checked titles and uses `classify-holiday-*` for approved titles. Preview the migration with `--all --dry-run` before applying it.
+A full rescan removes stale `holiday-*` tags. To migrate older plain tags such as `christmas`, add `"legacy_holiday_tags": ["christmas"]` inside the relevant instance in `config.json`. This detaches the exact listed tags from successfully checked titles and uses `holiday-*` for approved titles. Preview the migration with `--all --dry-run` before applying it.
 
 ## Theatrical history
 
@@ -28,13 +28,13 @@ The example checks all countries. Change `release_country` to an ISO country cod
 
 | Movie tag | TMDB evidence in the configured market |
 | --- | --- |
-| `classify-release-theatrical` | A theatrical release has occurred. |
-| `classify-release-limited-theatrical` | A limited theatrical release has occurred. |
-| `classify-release-theatrical-scheduled` | A future theatrical release is listed. |
-| `classify-release-no-theatrical-record` | A digital, physical, or TV release has occurred and TMDB lists no past or upcoming theatrical release. |
-| `classify-release-theatrical-unknown` | Insufficient evidence, including premiere-only records. |
+| `release-theatrical` | A theatrical release has occurred. |
+| `release-limited-theatrical` | A limited theatrical release has occurred. |
+| `release-theatrical-scheduled` | A future theatrical release is listed. |
+| `release-no-theatrical-record` | A digital, physical, or TV release has occurred and TMDB lists no past or upcoming theatrical release. |
+| `release-theatrical-unknown` | Insufficient evidence, including premiere-only records. |
 
-For your removal shortlist, filter on `classify-release-no-theatrical-record`. TMDB can omit theatrical dates, so review the shortlist before removing anything. The classifier makes no changes to files, paths, or monitoring.
+For your removal shortlist, filter on `release-no-theatrical-record`. TMDB can omit theatrical dates, so review the shortlist before removing anything. The classifier makes no changes to files, paths, or monitoring.
 
 ## Install
 
@@ -64,7 +64,7 @@ When you have multiple instances of the same app, give each one its own executab
 exec python3 /path/to/classify.py --config /path/to/config.json --instance movies
 ```
 
-Run `chmod +x` on your script or wrapper. The `classify-` prefix is reserved for the classifier. It removes outdated classifier tags and preserves tags outside that prefix unless you list them under `legacy_holiday_tags`. Repeated runs with the same metadata make no tag changes.
+Run `chmod +x` on your script or wrapper. The classifier manages labels starting with `genre-`, `holiday-`, `style-`, `release-`, or `mpaa-`, standard U.S. TV rating labels, and old `classify-*` labels. It also detaches explicitly configured `legacy_holiday_tags`. Repeated runs with the same metadata make no tag changes.
 
 ## Correct a title
 
