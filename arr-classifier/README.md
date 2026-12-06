@@ -32,12 +32,12 @@ A full rescan removes stale `holiday-*` tags. To migrate older plain tags such a
 
 ## Theatrical history
 
-The example checks all countries. Change `release_country` to an ISO country code such as `US` for theater history in that market. Scheduled theatrical releases count as yes. A dated physical release earns `physical-media` once its release date arrives.
+The example checks all countries. Change `release_country` to an ISO country code such as `US` for theater history in that market. A planned theatrical release counts as yes whenever TMDB lists it as theatrical or limited theatrical, even without a date. A dated physical release earns `physical-media` once its release date arrives.
 
 | Movie tag | Evidence |
 | --- | --- |
-| `theatrical-release-yes` | A theatrical or limited theatrical release is recorded, including a future date, or a positive legacy theatrical tag was migrated. |
-| `theatrical-release-no` | No dated theatrical release is recorded in the configured market. Missing dates fall here. |
+| `theatrical-release-yes` | A theatrical or limited theatrical release is recorded, including a future or unspecified date, or a positive legacy theatrical tag was migrated. |
+| `theatrical-release-no` | No theatrical release is recorded in the configured market. |
 
 Review `theatrical-release-no` before using it as a removal shortlist because TMDB can omit theatrical dates. The classifier makes no changes to files, paths, or monitoring.
 

@@ -158,11 +158,10 @@ def release_tags(groups, country, today):
             continue
         for entry in group["release_dates"]:
             kind = entry["type"]
-            if kind not in {2, 3, 5} or not entry.get("release_date"):
-                continue
-            released = date.fromisoformat(entry["release_date"][:10])
-            theatrical |= kind in {2, 3}
-            physical |= kind == 5 and released <= today
+            if kind in {2, 3}:
+                theatrical = True
+            elif kind == 5 and entry.get("release_date"):
+                physical |= date.fromisoformat(entry["release_date"][:10]) <= today
     tags = {"theatrical-release-yes" if theatrical else "theatrical-release-no"}
     if physical:
         tags.add("physical-media")
