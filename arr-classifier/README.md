@@ -8,7 +8,7 @@ TMDB supplies genres, production-style keywords, U.S. ratings, and theatrical re
 | --- | --- |
 | Genre | `genre-horror` |
 | Holiday premise | `holiday-christmas` |
-| Production style | `style-anime`, `style-stop-motion`, `style-live-action`, `style-concert-film`, `style-stand-up`, `style-silent-film` |
+| Production style | `style-anime`, `style-stop-motion`, `style-live-action`, `style-concert-film`, `genre-standup`, `style-silent-film` |
 | U.S. movie certification | `mpaa-pg-13`, `mpaa-unrated`, `mpaa-unknown` |
 | U.S. TV parental rating | `tv-14`, `tv-rating-unknown` |
 
@@ -16,9 +16,13 @@ Production styles require matching TMDB keywords. U.S. ratings are independent o
 
 A full scan starts by detaching old `classify-collection-*` tags in bulk and deleting any now-unused collection labels. This runs before title metadata lookups. Other outdated tags, including former theme, decade, language, and format tags, are removed as titles are classified. A full scan renames legacy `classify-*` labels in the managed categories before checking title metadata, whenever the shorter name is available. If both labels exist, the scan applies the shorter tag to qualifying titles and detaches the old one. It deletes unused managed labels after assignment. Arr protects labels still referenced by titles or settings, including an old label when a shorter label already exists. Existing `keyword_tags` settings are ignored.
 
+## Duplicate labels
+
+A full scan merges `christmas` into `holiday-christmas`, `halloween` into `holiday-halloween`, `incinemas` and `intheaters-true` into `release-theatrical`, and stand-up label variants into `genre-standup`. Existing assignments are carried forward as curated tags. New holiday classifications still use the reviewed list or per-title overrides. The scan retargets auto-tagging outputs, and deletes duplicate labels when Arr reports they are unused.
+
 ## Holiday movies
 
-A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. Titles outside the list and your overrides receive no holiday tag until reviewed. A full scan prints a `Holiday review:` line with the TMDB ID for untagged movies whose titles contain Christmas, Holiday, or Holidays.
+A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. A title without a prior holiday assignment stays untagged until it appears in the reviewed list or your overrides. A full scan prints a `Holiday review:` line with the TMDB ID for untagged movies whose titles contain Christmas, Holiday, or Holidays.
 
 A full rescan removes stale `holiday-*` tags. To migrate older plain tags such as `christmas`, add `"legacy_holiday_tags": ["christmas"]` inside the relevant instance in `config.json`. This detaches the exact listed tags from successfully checked titles and uses `holiday-*` for approved titles. Preview the migration with `--all --dry-run` before applying it.
 

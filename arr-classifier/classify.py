@@ -16,6 +16,13 @@ from urllib.request import Request, urlopen
 LEGACY_PREFIX = "classify-"
 MANAGED_PREFIXES = ("genre-", "holiday-", "style-", "release-", "mpaa-")
 COLLECTION_PREFIX = "collection-"
+TAG_ALIASES = {
+    "christmas": "holiday-christmas",
+    "halloween": "holiday-halloween",
+    "incinemas": "release-theatrical",
+    "intheaters-true": "release-theatrical",
+}
+MERGED_TAGS = frozenset(TAG_ALIASES.values()) | {"genre-standup"}
 # Reviewed TMDB movie IDs whose plots revolve around the holiday.
 HOLIDAY_MOVIES = {
     "christmas": {
@@ -65,7 +72,6 @@ STYLE_KEYWORDS = {
     "stop-motion": {"stop-motion", "stop-motion-animation", "claymation"},
     "live-action": {"live-action", "live-action-film"},
     "concert-film": {"concert-film", "concert-movie"},
-    "stand-up": {"stand-up-comedy", "stand-up-special", "stand-up-comedy-special"},
     "silent-film": {"silent-film", "silent-movie", "silent-cinema"},
 }
 APPS = {
@@ -165,7 +171,7 @@ def tv_certification(entries):
     return "tv-rating-unknown"
 
 
-def metadata_tags(tmdb, config, app, item):
+def metadata_tags(tmdb, config, app, item, inherited=()):
     if app == "radarr":
         source_id = int(item["tmdbId"])
         media = tmdb.call(f"movie/{source_id}", append_to_response="keywords,release_dates")
@@ -190,12 +196,70 @@ def metadata_tags(tmdb, config, app, item):
     names = {slug(keyword["name"]) for keyword in keywords}
     tags.update(f"style-{style}" for style, candidates in STYLE_KEYWORDS.items()
                 if names.intersection(candidates))
+    if names.intersection({"stand-up-comedy", "stand-up-special", "stand-up-comedy-special"}):
+        tags.add("genre-standup")
+    if app == "radarr" and "release-theatrical" in inherited:
+        tags = {tag for tag in tags if not tag.startswith("release-")}
+    tags.update(inherited)
     override = config.get("overrides", {}).get(override_key, {})
     tags.update(tag for tag in override.get("add", []) if not tag.startswith(COLLECTION_PREFIX))
     tags.difference_update(override.get("remove", []))
     if any(not tag or slug(tag) != tag for tag in tags):
         raise ValueError("Tag names must use lowercase letters, digits, and hyphens")
     return tags
+
+
+def canonical_label(label):
+    bare = label.removeprefix(LEGACY_PREFIX)
+    if "standup" in bare.replace("-", ""):
+        return "genre-standup"
+    return TAG_ALIASES.get(bare, bare)
+
+
+def is_merge_alias(label):
+    canonical = canonical_label(label)
+    return canonical in MERGED_TAGS and canonical != label
+
+
+def merge_duplicate_tags(arr, endpoint, dry_run):
+    media_key = "movieIds" if endpoint == "movie" else "seriesIds"
+    details = arr.call("tag/detail")
+    tag_ids = {tag["label"]: tag["id"] for tag in details}
+    aliases = {tag["id"]: canonical_label(tag["label"]) for tag in details
+               if is_merge_alias(tag["label"])}
+    if not aliases:
+        return
+    for label in sorted(set(aliases.values()) - tag_ids.keys()):
+        if not dry_run:
+            tag_ids[label] = arr.call("tag", "POST", {"label": label})["id"]
+
+    # Retarget auto-tag outputs before detaching aliases so ARR won't recreate them.
+    rule_ids = {rule_id for tag in details if tag["id"] in aliases
+                for rule_id in tag.get("autoTagIds", [])}
+    if rule_ids and not dry_run:
+        for rule in arr.call("autotagging"):
+            if rule["id"] not in rule_ids:
+                continue
+            updated = sorted({tag_ids[aliases[tag_id]] if tag_id in aliases else tag_id
+                              for tag_id in rule["tags"]})
+            if set(updated) != set(rule["tags"]):
+                rule["tags"] = updated
+                arr.call(f"autotagging/{rule['id']}", "PUT", rule)
+
+    for tag in details:
+        if tag["id"] not in aliases:
+            continue
+        target = aliases[tag["id"]]
+        title_ids = tag[media_key]
+        if not dry_run:
+            for start in range(0, len(title_ids), 100):
+                batch = title_ids[start:start + 100]
+                for mode, tag_id in (("add", tag_ids[target]), ("remove", tag["id"])):
+                    arr.call(f"{endpoint}/editor", "PUT", {
+                        media_key: batch, "tags": [tag_id], "applyTags": mode,
+                    })
+        action = "Would merge" if dry_run else "Merged"
+        print(f"{action} {tag['label']} into {target} ({len(title_ids)} titles)", flush=True)
 
 
 def managed_label(label):
@@ -285,7 +349,8 @@ def prune_unused_tags(arr, endpoint, prefix=None):
     for tag in arr.call("tag/detail"):
         label = tag["label"]
         eligible = (label.startswith(prefix) if prefix is not None
-                    else managed_label(label) or label.startswith(LEGACY_PREFIX))
+                    else (managed_label(label) or label.startswith(LEGACY_PREFIX)
+                          or is_merge_alias(label)))
         if not eligible or tag.get(media_key) != []:
             continue
         if any(ids for key, ids in tag.items() if key.lower().endswith("ids")):
@@ -379,12 +444,17 @@ def run(config_path, args, event):
                 with lock_path.open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     errors += remove_collection_tags(arr, endpoint, args.dry_run)
+                    merge_duplicate_tags(arr, endpoint, args.dry_run)
                     if not args.dry_run:
                         tag_ids = {tag["label"]: tag["id"] for tag in arr.call("tag")}
                         rename_legacy_tags(arr, tag_ids, args.dry_run)
                 items = arr.call(endpoint)
                 print(f"{name}: ordering {len(items)} titles by newest file import", flush=True)
                 items = newest_first(arr, settings["app"], items)
+            inherited_labels = {
+                tag["id"]: canonical_label(tag["label"]) for tag in arr.call("tag")
+                if canonical_label(tag["label"]) in MERGED_TAGS
+            }
         except (ValueError, OSError, KeyError) as error:
             print(f"{name}: {error}", file=sys.stderr, flush=True)
             errors += 1
@@ -397,7 +467,9 @@ def run(config_path, args, event):
                 print(f"{name} [{index}/{len(items)}] Checking {item.get('title', item['id'])}",
                       flush=True)
             try:
-                desired = metadata_tags(tmdb, config, settings["app"], item)
+                inherited = {inherited_labels[tag_id] for tag_id in item.get("tags", [])
+                             if tag_id in inherited_labels}
+                desired = metadata_tags(tmdb, config, settings["app"], item, inherited)
                 planned.append((item, desired))
                 title = item.get("title") or ""
                 if (not event and endpoint == "movie"
