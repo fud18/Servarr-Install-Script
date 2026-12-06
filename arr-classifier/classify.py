@@ -22,6 +22,7 @@ TAG_ALIASES = {
     "halloween": "holiday-halloween",
     "incinemas": "theatrical-release-yes",
     "intheaters-true": "theatrical-release-yes",
+    "intheaters-false": "theatrical-release-no",
     "release-theatrical": "theatrical-release-yes",
     "release-limited-theatrical": "theatrical-release-yes",
     "theatrical-verified": "theatrical-release-yes",

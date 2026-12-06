@@ -22,7 +22,7 @@ Radarr gets `collection-yes` when TMDB links the movie to a collection and `coll
 
 ## Duplicate labels
 
-A full scan merges `christmas` into `holiday-christmas`, `halloween` into `holiday-halloween`, `incinemas` and `intheaters-true` into `theatrical-release-yes`, and stand-up label variants into `genre-standup`. Existing assignments are carried forward as curated tags. New holiday classifications use reviewed titles, explicit plot evidence, or per-title overrides. It also merges `physical` into `physical-media`, older no-record and unknown theatrical labels into `theatrical-release-no`, and the scheduled theatrical label into `theatrical-release-yes`. The scan retargets auto-tagging outputs, and checks each old label immediately after merging it and deletes it when Arr reports it is unused.
+A full scan merges `christmas` into `holiday-christmas`, `halloween` into `holiday-halloween`, `incinemas` and `intheaters-true` into `theatrical-release-yes`, and stand-up label variants into `genre-standup`. Existing assignments are carried forward as curated tags. New holiday classifications use reviewed titles, explicit plot evidence, or per-title overrides. It also merges `physical` into `physical-media`, `intheaters-false` and older no-record and unknown theatrical labels into `theatrical-release-no`, and the scheduled theatrical label into `theatrical-release-yes`. The scan retargets auto-tagging outputs, and checks each old label immediately after merging it and deletes it when Arr reports it is unused.
 
 ## Holiday movies
 
