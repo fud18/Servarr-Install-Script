@@ -204,21 +204,25 @@ def managed_label(label):
             or label == "tv-rating-unknown")
 
 
+def rename_legacy_tags(arr, tag_ids, dry_run, required=()):
+    for old_label, tag_id in list(tag_ids.items()):
+        if not old_label.startswith(LEGACY_PREFIX):
+            continue
+        label = old_label[len(LEGACY_PREFIX):]
+        if label in tag_ids or not (managed_label(label) or label in required):
+            continue
+        if not dry_run:
+            arr.call(f"tag/{tag_id}", "PUT", {"id": tag_id, "label": label})
+        tag_ids[label] = tag_ids.pop(old_label)
+        action = "Would rename" if dry_run else "Renamed"
+        print(f"{action} {old_label} to {label}", flush=True)
+
+
 def prepare_tags(arr, planned, dry_run, migrate):
     tag_ids = {tag["label"]: tag["id"] for tag in arr.call("tag")}
     required = {label for _, desired in planned for label in desired}
     if migrate:
-        for old_label, tag_id in list(tag_ids.items()):
-            if not old_label.startswith(LEGACY_PREFIX):
-                continue
-            label = old_label[len(LEGACY_PREFIX):]
-            if label in tag_ids or not (managed_label(label) or label in required):
-                continue
-            if not dry_run:
-                arr.call(f"tag/{tag_id}", "PUT", {"id": tag_id, "label": label})
-            tag_ids[label] = tag_ids.pop(old_label)
-            action = "Would rename" if dry_run else "Renamed"
-            print(f"{action} {old_label} to {label}", flush=True)
+        rename_legacy_tags(arr, tag_ids, dry_run, required)
     missing = sorted(required - tag_ids.keys())
     if not dry_run:
         for label in missing:
@@ -375,6 +379,9 @@ def run(config_path, args, event):
                 with lock_path.open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     errors += remove_collection_tags(arr, endpoint, args.dry_run)
+                    if not args.dry_run:
+                        tag_ids = {tag["label"]: tag["id"] for tag in arr.call("tag")}
+                        rename_legacy_tags(arr, tag_ids, args.dry_run)
                 items = arr.call(endpoint)
                 print(f"{name}: ordering {len(items)} titles by newest file import", flush=True)
                 items = newest_first(arr, settings["app"], items)
