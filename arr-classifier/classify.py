@@ -98,12 +98,24 @@ CHRISTMAS_TITLES = {
     "the-christmas-ornament-library",
     "the-fight-before-christmas",
 }
+CHRISTMAS_TITLE_WORDS = re.compile(r"\b(?:christmas|xmas|yuletide|holidays?|holidaze)\b", re.I)
+CHRISTMAS_SIGNAL = re.compile(r"\b(?:christmas|xmas|yuletide|santa claus)\b", re.I)
 CHRISTMAS_PLOT = re.compile(
     r"\b(?:save|saving|ruin|ruining|cancel|canceling|cancelling|steal|stealing|"
     r"bring back|restore|restoring) (?:the )?christmas\b"
-    r"|\b(?:become|becomes|becoming|replace|replaces|replacing) santa(?: claus)?\b"
-    r"|\b(?:christmas|holiday) (?:time loop|pageant|ornament library)\b"
-    r"|\bghosts? of christmas (?:past|present|future|yet to come)\b",
+    r"|\b(?:becom\w*|replac\w*|rescu\w*|sav\w*) santa(?: claus)?\b"
+    r"|\bghosts? of christmas (?:past|present|future|yet to come)\b"
+    r"|\b(?:christmas|holiday) (?:time loop|ornament library)\b"
+    r"|\b(?:reliv\w*|repeat\w*) (?:the same )?christmas(?: eve| day)?\b"
+    r"|\b(?:christmas|holiday) wish (?:comes?|came) true\b"
+    r"|\b(?:christmas|holiday) wish (?:sends?|transports?|traps?|turns?)\b"
+    r"|\b(?:deliver\w*|recover\w*|find\w*) (?:the |all the |a missing |a stolen )?"
+    r"christmas (?:gifts?|presents?)\b"
+    r"|\b(?:sav\w*|rescu\w*|reviv\w*|organiz\w*|organis\w*|plan\w*|"
+    r"host\w*|enter\w*|win\w*|compet\w* (?:in|at))"
+    r"(?: [\w'-]+){0,4} (?:christmas|holiday) "
+    r"(?:pageant|parade|concert|festival|market|fundraiser|baking contest|"
+    r"bake-off|bake off|decorating contest|tree lighting)\b",
     re.IGNORECASE,
 )
 MIXED_ANIMATION_MOVIES = {856, 6917}  # Who Framed Roger Rabbit and The Gate
@@ -168,12 +180,14 @@ def release_tags(groups, country, today):
     return tags
 
 
-def holiday_plot_tags(title, overview):
-    # A title match is corroborated by a plot hook, rather than a holiday setting.
-    title = slug(title)
-    if title in CHRISTMAS_TITLES:
+def holiday_plot_tags(titles, overview):
+    if any(slug(title) in CHRISTMAS_TITLES for title in titles):
         return {"holiday-christmas"}
-    if re.search(r"\b(?:christmas|holidays?|holidaze)\b", title) and CHRISTMAS_PLOT.search(overview):
+    title_signals_holiday = any(CHRISTMAS_TITLE_WORDS.search(title) for title in titles)
+    christmas_evidence = CHRISTMAS_SIGNAL.search(overview) or any(
+        CHRISTMAS_SIGNAL.search(title) for title in titles
+    )
+    if title_signals_holiday and christmas_evidence and CHRISTMAS_PLOT.search(overview):
         return {"holiday-christmas"}
     return set()
 
@@ -215,8 +229,8 @@ def metadata_tags(tmdb, config, app, item, inherited=()):
         tags.add("collection-yes" if media["belongs_to_collection"] else "collection-no")
         tags.update(f"holiday-{holiday}" for holiday, ids in HOLIDAY_MOVIES.items()
                     if source_id in ids)
-        tags.update(holiday_plot_tags(media.get("title") or item.get("title") or "",
-                                     media.get("overview") or ""))
+        titles = (item.get("title") or "", media.get("title") or "", media.get("original_title") or "")
+        tags.update(holiday_plot_tags(titles, media.get("overview") or ""))
         override_key = f"movie:{source_id}"
     else:
         source_id = int(item["tvdbId"])
@@ -537,7 +551,7 @@ def run(config_path, args, event):
                 title = item.get("title") or ""
                 if (not event and endpoint == "movie"
                         and not any(tag.startswith("holiday-") for tag in desired)
-                        and re.search(r"\b(?:christmas|holidays?|holidaze)\b", title, re.IGNORECASE)):
+                        and CHRISTMAS_TITLE_WORDS.search(title)):
                     print(f"Holiday review: {title} (TMDB {item['tmdbId']})", flush=True)
             except (ValueError, OSError, KeyError, TypeError) as error:
                 print(f"{name} {item.get('title', item.get('id'))}: {error}",
