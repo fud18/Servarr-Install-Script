@@ -48,7 +48,7 @@ python3 /path/to/classify.py --all --dry-run
 python3 /path/to/classify.py --all
 ```
 
-A manual scan checks every movie or series in the selected libraries, including entries with no downloaded files. Add `--instance movies` to scan just the configured instance called `movies`. Use `--config /path/to/config.json` if you store the config elsewhere. A scan continues through individual metadata failures and exits nonzero if any failed.
+A manual scan checks each library newest file import first and prints progress for every title. Sonarr uses the latest episode file import for each series. Titles without a file import date follow, newest library addition first. Add `--instance movies` to scan just the configured instance called `movies`. Use `--config /path/to/config.json` if you store the config elsewhere. A scan continues through individual metadata failures and exits nonzero if any failed.
 
 ## Connect automatic events
 

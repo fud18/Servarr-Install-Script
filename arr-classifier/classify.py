@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Classify Radarr movies and Sonarr series with TMDB metadata."""
 import argparse
-from datetime import date
+from datetime import date, datetime, timezone
 import fcntl
 import json
 import os
@@ -220,6 +220,35 @@ def event_context():
     return events[0] if events else None
 
 
+def import_time(value):
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc)
+
+
+def newest_first(arr, app, items):
+    def sort_key(item):
+        dates = []
+        try:
+            if app == "radarr":
+                movie_file = item.get("movieFile") or {}
+                if not movie_file and item.get("movieFileId"):
+                    movie_file = arr.call(f"moviefile/{item['movieFileId']}") or {}
+                dates = [movie_file.get("dateAdded")]
+            elif (item.get("statistics") or {}).get("episodeFileCount") != 0:
+                files = arr.call("episodefile", seriesId=item["id"])
+                dates = [file.get("dateAdded") for file in files]
+            newest = max(import_time(value) for value in dates if value) if any(dates) else None
+        except (KeyError, OSError, ValueError) as error:
+            print(f"{item.get('title', item['id'])}: cannot read import date: {error}",
+                  file=sys.stderr, flush=True)
+            newest = None
+        return newest is not None, newest or import_time(item.get("added")), item["id"]
+
+    return sorted(items, key=sort_key, reverse=True)
+
+
 def run(config_path, args, event):
     config = json.loads(config_path.read_text())
     country = config["release_country"].upper()
@@ -254,13 +283,18 @@ def run(config_path, args, event):
                 items = [arr.call(f"{endpoint}/{int(event[2])}")]
             else:
                 items = arr.call(endpoint)
+                print(f"{name}: ordering {len(items)} titles by newest file import", flush=True)
+                items = newest_first(arr, settings["app"], items)
         except (ValueError, OSError, KeyError) as error:
             print(f"{name}: {error}", file=sys.stderr, flush=True)
             errors += 1
             continue
 
         changed = failed = 0
-        for item in items:
+        for index, item in enumerate(items, 1):
+            if not event:
+                print(f"{name} [{index}/{len(items)}] Checking {item.get('title', item['id'])}",
+                      flush=True)
             try:
                 with config_path.with_suffix(config_path.suffix + ".lock").open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
