@@ -8,13 +8,13 @@ TMDB supplies genres, production-style keywords, U.S. ratings, and theatrical re
 | --- | --- |
 | Genre | `genre-horror` |
 | Holiday premise | `holiday-christmas` |
-| Production style | `style-anime`, `style-stop-motion`, `style-live-action`, `style-concert-film`, `genre-standup`, `style-silent-film` |
+| Production style | `genre-anime`, `genre-stop-motion`, `genre-live-action`, `genre-concert-film`, `genre-standup`, `genre-silent-film` |
 | U.S. movie certification | `mpaa-pg-13`, `mpaa-unrated`, `mpaa-unknown` |
 | U.S. TV parental rating | `tv-14`, `tv-rating-unknown` |
 
-Production styles require matching TMDB keywords. U.S. ratings are independent of the theatrical market setting. When multiple movie certifications exist, the classifier prefers a rated U.S. cut, then a theatrical release, then the earliest dated entry.
+Production styles use genre labels and require matching TMDB keywords. The animation genre uses TMDB's Animation genre with exclusions for known live-action hybrids and titles with live-action keywords. U.S. ratings are independent of the theatrical market setting. When multiple movie certifications exist, the classifier prefers a rated U.S. cut, then a theatrical release, then the earliest dated entry.
 
-A full scan starts by detaching old `classify-collection-*` tags in bulk and deleting any now-unused collection labels. This runs before title metadata lookups. Other outdated tags, including former theme, decade, language, and format tags, are removed as titles are classified. A full scan renames legacy `classify-*` labels in the managed categories before checking title metadata, whenever the shorter name is available. If both labels exist, the scan applies the shorter tag to qualifying titles and detaches the old one. It deletes unused managed labels after assignment. Arr protects labels still referenced by titles or settings, including an old label when a shorter label already exists. Existing `keyword_tags` settings are ignored.
+A full scan starts by detaching old `classify-collection-*` tags in bulk and deleting any now-unused collection labels. This runs before title metadata lookups. Other outdated tags, including former theme, decade, language, and format tags, are removed as titles are classified. A full scan renames legacy `classify-*` labels in the managed categories before checking title metadata, whenever the shorter name is available. If both labels exist, the scan applies the shorter tag to qualifying titles and detaches the old one. It deletes unused managed labels at startup and after assignment. Arr protects labels still referenced by titles or settings, including an old label when a shorter label already exists. Existing `keyword_tags` settings are ignored.
 
 ## Movie collection status
 
@@ -22,11 +22,11 @@ Radarr gets `collection-yes` when TMDB links the movie to a collection and `coll
 
 ## Duplicate labels
 
-A full scan merges `christmas` into `holiday-christmas`, `halloween` into `holiday-halloween`, `incinemas` and `intheaters-true` into `release-theatrical`, and stand-up label variants into `genre-standup`. Existing assignments are carried forward as curated tags. New holiday classifications still use the reviewed list or per-title overrides. The scan retargets auto-tagging outputs, and checks each old label immediately after merging it and deletes it when Arr reports it is unused.
+A full scan merges `christmas` into `holiday-christmas`, `halloween` into `holiday-halloween`, `incinemas` and `intheaters-true` into `theatrical-release-yes`, and stand-up label variants into `genre-standup`. Existing assignments are carried forward as curated tags. New holiday classifications use reviewed titles, explicit plot evidence, or per-title overrides. The scan retargets auto-tagging outputs, and checks each old label immediately after merging it and deletes it when Arr reports it is unused.
 
 ## Holiday movies
 
-A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses a small reviewed list of TMDB movie IDs. Add reviewed titles for any holiday using the per-title overrides below. A title without a prior holiday assignment stays untagged until it appears in the reviewed list or your overrides. A full scan prints a `Holiday review:` line with the TMDB ID for untagged movies whose titles contain Christmas, Holiday, or Holidays.
+A holiday earns a tag when it drives the central plot. A holiday scene, a December release, or even an entire story set during the holiday is insufficient on its own. The classifier uses reviewed TMDB movie IDs and exact titles. It also looks for explicit Christmas plot hooks in the TMDB synopsis when the title signals a holiday. Add reviewed titles for any holiday using the per-title overrides below. When the title and plot provide insufficient evidence, a movie without a prior holiday assignment stays untagged until reviewed. A full scan prints a `Holiday review:` line with the TMDB ID for untagged movies whose titles contain Christmas, Holiday, or Holidays.
 
 A full rescan removes stale `holiday-*` tags. To migrate older plain tags such as `christmas`, add `"legacy_holiday_tags": ["christmas"]` inside the relevant instance in `config.json`. This detaches the exact listed tags from successfully checked titles and uses `holiday-*` for approved titles. Preview the migration with `--all --dry-run` before applying it.
 
@@ -34,15 +34,12 @@ A full rescan removes stale `holiday-*` tags. To migrate older plain tags such a
 
 The example checks all countries. Change `release_country` to an ISO country code such as `US` for theater history in that market. Only release dates on or before the run date count as having happened.
 
-| Movie tag | TMDB evidence in the configured market |
+| Movie tag | Evidence |
 | --- | --- |
-| `release-theatrical` | A theatrical release has occurred. |
-| `release-limited-theatrical` | A limited theatrical release has occurred. |
-| `release-theatrical-scheduled` | A future theatrical release is listed. |
-| `release-no-theatrical-record` | A digital, physical, or TV release has occurred and TMDB lists no past or upcoming theatrical release. |
-| `release-theatrical-unknown` | Insufficient evidence, including premiere-only records. |
+| `theatrical-release-yes` | A theatrical or limited theatrical release has occurred, or a previously confirmed theatrical assignment was migrated. |
+| `theatrical-release-no` | No past theatrical release is recorded in the configured market. Missing dates and future releases fall here. |
 
-For your removal shortlist, filter on `release-no-theatrical-record`. TMDB can omit theatrical dates, so review the shortlist before removing anything. The classifier makes no changes to files, paths, or monitoring.
+Review `theatrical-release-no` before using it as a removal shortlist because TMDB can omit theatrical dates. The classifier makes no changes to files, paths, or monitoring.
 
 ## Install
 
@@ -72,7 +69,7 @@ When you have multiple instances of the same app, give each one its own executab
 exec python3 /path/to/classify.py --config /path/to/config.json --instance movies
 ```
 
-Run `chmod +x` on your script or wrapper. The classifier manages labels starting with `genre-`, `holiday-`, `style-`, `release-`, or `mpaa-`, standard U.S. TV rating labels, the two collection status labels, and old `classify-*` labels. It also detaches explicitly configured `legacy_holiday_tags`. Repeated runs with the same metadata make no tag changes.
+Run `chmod +x` on your script or wrapper. The classifier manages labels starting with `genre-`, `holiday-`, `genre-`, `release-`, or `mpaa-`, standard U.S. TV rating labels, the two collection status labels, and old `classify-*` labels. It also detaches explicitly configured `legacy_holiday_tags`. Repeated runs with the same metadata make no tag changes.
 
 ## Correct a title
 

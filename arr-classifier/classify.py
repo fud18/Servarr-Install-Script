@@ -14,14 +14,17 @@ from urllib.request import Request, urlopen
 
 
 LEGACY_PREFIX = "classify-"
-MANAGED_PREFIXES = ("genre-", "holiday-", "style-", "release-", "mpaa-")
+MANAGED_PREFIXES = ("genre-", "holiday-", "style-", "release-", "theatrical-", "mpaa-")
 COLLECTION_PREFIX = "collection-"
 COLLECTION_TAGS = {"collection-yes", "collection-no"}
 TAG_ALIASES = {
     "christmas": "holiday-christmas",
     "halloween": "holiday-halloween",
-    "incinemas": "release-theatrical",
-    "intheaters-true": "release-theatrical",
+    "incinemas": "theatrical-release-yes",
+    "intheaters-true": "theatrical-release-yes",
+    "release-theatrical": "theatrical-release-yes",
+    "release-limited-theatrical": "theatrical-release-yes",
+    "theatrical-verified": "theatrical-release-yes",
 }
 MERGED_TAGS = frozenset(TAG_ALIASES.values()) | {"genre-standup"}
 # Reviewed TMDB movie IDs whose plots revolve around the holiday.
@@ -81,6 +84,31 @@ APPS = {
 }
 
 
+CHRISTMAS_TITLES = {
+    "a-memorable-christmas",
+    "ebenezer-scrooge-a-christmas-carol-horror",
+    "frosty-nights-santa-fights",
+    "in-a-holidaze",
+    "santaphobia",
+    "the-christmas-ornament-library",
+    "the-fight-before-christmas",
+}
+CHRISTMAS_PLOT = re.compile(
+    r"\b(?:save|saving|ruin|ruining|cancel|canceling|cancelling|steal|stealing|"
+    r"bring back|restore|restoring) (?:the )?christmas\b"
+    r"|\b(?:become|becomes|becoming|replace|replaces|replacing) santa(?: claus)?\b"
+    r"|\b(?:christmas|holiday) (?:time loop|pageant|ornament library)\b"
+    r"|\bghosts? of christmas (?:past|present|future|yet to come)\b",
+    re.IGNORECASE,
+)
+MIXED_ANIMATION_MOVIES = {856, 6917}  # Who Framed Roger Rabbit and The Gate
+LIVE_ACTION_KEYWORDS = {
+    "live-action", "live-action-film", "live-action-and-animation",
+    "live-action-animation", "live-action-animated-hybrid",
+    "live-action-and-animated", "live-action-animated-film", "part-live-action",
+}
+
+
 def slug(value):
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
 
@@ -117,33 +145,24 @@ class API:
 
 
 def release_tags(groups, country, today):
-    # TMDB types: 1 premiere, 2 limited theatrical, 3 theatrical,
-    # 4 digital, 5 physical, 6 TV. Premieres alone do not confirm a run.
-    releases = set()
-    future_theatrical = False
+    # TMDB types 2 and 3 are limited and general theatrical releases.
     for group in groups:
         if country != "ALL" and group["iso_3166_1"] != country:
             continue
         for entry in group["release_dates"]:
-            released = date.fromisoformat(entry["release_date"][:10])
-            kind = entry["type"]
-            if released <= today:
-                releases.add(kind)
-            elif kind in {2, 3}:
-                future_theatrical = True
+            if entry["type"] in {2, 3} and date.fromisoformat(entry["release_date"][:10]) <= today:
+                return {"theatrical-release-yes"}
+    return {"theatrical-release-no"}
 
-    if 3 in releases:
-        status = "theatrical"
-    elif 2 in releases:
-        status = "limited-theatrical"
-    elif future_theatrical:
-        status = "theatrical-scheduled"
-    elif releases & {4, 5, 6}:
-        status = "no-theatrical-record"
-    else:
-        status = "theatrical-unknown"
 
-    return {f"release-{status}"}
+def holiday_plot_tags(title, overview):
+    # A title match is corroborated by a plot hook, rather than a holiday setting.
+    title = slug(title)
+    if title in CHRISTMAS_TITLES:
+        return {"holiday-christmas"}
+    if re.search(r"\b(?:christmas|holidays?|holidaze)\b", title) and CHRISTMAS_PLOT.search(overview):
+        return {"holiday-christmas"}
+    return set()
 
 
 def movie_certification(groups):
@@ -183,6 +202,8 @@ def metadata_tags(tmdb, config, app, item, inherited=()):
         tags.add("collection-yes" if media["belongs_to_collection"] else "collection-no")
         tags.update(f"holiday-{holiday}" for holiday, ids in HOLIDAY_MOVIES.items()
                     if source_id in ids)
+        tags.update(holiday_plot_tags(media.get("title") or item.get("title") or "",
+                                     media.get("overview") or ""))
         override_key = f"movie:{source_id}"
     else:
         source_id = int(item["tvdbId"])
@@ -196,16 +217,18 @@ def metadata_tags(tmdb, config, app, item, inherited=()):
 
     tags.update(f"genre-{slug(genre['name'])}" for genre in media["genres"])
     names = {slug(keyword["name"]) for keyword in keywords}
-    tags.update(f"style-{style}" for style, candidates in STYLE_KEYWORDS.items()
+    tags.update(f"genre-{style}" for style, candidates in STYLE_KEYWORDS.items()
                 if names.intersection(candidates))
     if names.intersection({"stand-up-comedy", "stand-up-special", "stand-up-comedy-special"}):
         tags.add("genre-standup")
-    if app == "radarr" and "release-theatrical" in inherited:
-        tags = {tag for tag in tags if not tag.startswith("release-")}
+    if app == "radarr" and "theatrical-release-yes" in inherited:
+        tags.discard("theatrical-release-no")
     tags.update(inherited)
     override = config.get("overrides", {}).get(override_key, {})
     tags.update(tag for tag in override.get("add", []) if not tag.startswith(COLLECTION_PREFIX))
     tags.difference_update(override.get("remove", []))
+    if (app == "radarr" and source_id in MIXED_ANIMATION_MOVIES) or names & LIVE_ACTION_KEYWORDS:
+        tags.discard("genre-animation")
     if any(not tag or slug(tag) != tag for tag in tags):
         raise ValueError("Tag names must use lowercase letters, digits, and hyphens")
     return tags
@@ -215,12 +238,15 @@ def canonical_label(label):
     bare = label.removeprefix(LEGACY_PREFIX)
     if "standup" in bare.replace("-", ""):
         return "genre-standup"
+    if bare.startswith("style-") and bare[6:] in STYLE_KEYWORDS:
+        return f"genre-{bare[6:]}"
     return TAG_ALIASES.get(bare, bare)
 
 
 def is_merge_alias(label):
     canonical = canonical_label(label)
-    return canonical in MERGED_TAGS and canonical != label
+    return (canonical in MERGED_TAGS or label.removeprefix(LEGACY_PREFIX).startswith("style-")
+            and canonical.removeprefix("genre-") in STYLE_KEYWORDS) and canonical != label
 
 
 def merge_duplicate_tags(arr, endpoint, dry_run):
@@ -468,6 +494,9 @@ def run(config_path, args, event):
                     if not args.dry_run:
                         tag_ids = {tag["label"]: tag["id"] for tag in arr.call("tag")}
                         rename_legacy_tags(arr, tag_ids, args.dry_run)
+                        removed, cleanup_failed = prune_unused_tags(arr, endpoint)
+                        print(f"{name}: deleted {removed} unused tags before classification", flush=True)
+                        errors += cleanup_failed
                 items = arr.call(endpoint)
                 print(f"{name}: ordering {len(items)} titles by newest file import", flush=True)
                 items = newest_first(arr, settings["app"], items)
@@ -494,7 +523,7 @@ def run(config_path, args, event):
                 title = item.get("title") or ""
                 if (not event and endpoint == "movie"
                         and not any(tag.startswith("holiday-") for tag in desired)
-                        and re.search(r"\b(?:christmas|holidays?)\b", title, re.IGNORECASE)):
+                        and re.search(r"\b(?:christmas|holidays?|holidaze)\b", title, re.IGNORECASE)):
                     print(f"Holiday review: {title} (TMDB {item['tmdbId']})", flush=True)
             except (ValueError, OSError, KeyError, TypeError) as error:
                 print(f"{name} {item.get('title', item.get('id'))}: {error}",
