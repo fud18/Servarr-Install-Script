@@ -62,6 +62,10 @@ HOLIDAY_MOVIES = {
         654028,  # The Christmas Chronicles: Part Two
         736918,  # The Noel Diary
         1022964, # Candy Cane Lane
+        939541,  # Christmas at the Kringles
+        1485646, # The Christmas Heartbeat
+        1578488, # Merry Christmas Aubrey Flint
+        1599329, # All for Christmas
     },
     "halloween": {
         10439,   # Hocus Pocus
